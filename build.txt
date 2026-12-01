@@ -5486,6 +5486,179 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/java/com/grey/gecko/DrawnList.kt <<'EOF'
+          package com.grey.gecko
+
+          import androidx.compose.foundation.Canvas
+          import androidx.compose.foundation.gestures.Orientation
+          import androidx.compose.foundation.gestures.detectTapGestures
+          import androidx.compose.foundation.gestures.rememberScrollableState
+          import androidx.compose.foundation.gestures.scrollable
+          import androidx.compose.foundation.layout.fillMaxSize
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.derivedStateOf
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberUpdatedState
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clipToBounds
+          import androidx.compose.ui.geometry.CornerRadius
+          import androidx.compose.ui.geometry.Offset
+          import androidx.compose.ui.geometry.Size
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.layout.onSizeChanged
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.text.TextStyle
+          import androidx.compose.ui.text.drawText
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.text.rememberTextMeasurer
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.IntOffset
+          import androidx.compose.ui.unit.IntSize
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+
+          class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false)
+
+          // One view that draws every visible row itself: no row composables, no per-row state.
+          // Rows are 48 dp tall. A pressed row turns white with black text (favicons keep their colors).
+          @Composable
+          fun DrawnList(
+              rows: List<DrawnRow>,
+              modifier: Modifier = Modifier,
+              onClick: (Int) -> Unit,
+              onLongClick: (Int) -> Unit = {}
+          ) {
+              val density = LocalDensity.current
+              val measurer = rememberTextMeasurer(cacheSize = 256)
+              val rowPx = with(density) { 48.dp.toPx() }
+              var scrollY by remember { mutableStateOf(0f) }
+              var viewH by remember { mutableStateOf(0) }
+              var pressed by remember { mutableStateOf(-1) }
+              val rowsNow by rememberUpdatedState(rows)
+              val clickNow by rememberUpdatedState(onClick)
+              val longNow by rememberUpdatedState(onLongClick)
+
+              val titleStyle = remember { TextStyle(color = Color.White, fontSize = 13.sp) }
+              val titleStyleOn = remember { TextStyle(color = Color.Black, fontSize = 13.sp) }
+              val subStyle = remember { TextStyle(color = Soft, fontSize = 11.sp) }
+              val subStyleOn = remember { TextStyle(color = Color(0xFF555555), fontSize = 11.sp) }
+              val letterStyle = remember { TextStyle(color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+
+              val scrollState = rememberScrollableState { delta ->
+                  val max = (rowsNow.size * rowPx - viewH).coerceAtLeast(0f)
+                  val old = scrollY
+                  scrollY = (old - delta).coerceIn(0f, max)
+                  old - scrollY
+              }
+
+              val firstVisible by remember { derivedStateOf { (scrollY / rowPx).toInt() } }
+              LaunchedEffect(firstVisible, rows.size, viewH) {
+                  val count = (viewH / rowPx).toInt() + 4
+                  val start = firstVisible.coerceAtLeast(0)
+                  val end = minOf(rowsNow.size, start + count)
+                  for (i in start until end) Favicons.request(rowsNow[i].iconKey)
+              }
+              LaunchedEffect(rows.size, viewH) {
+                  val max = (rowsNow.size * rowPx - viewH).coerceAtLeast(0f)
+                  if (scrollY > max) scrollY = max
+              }
+
+              Canvas(
+                  modifier
+                      .fillMaxSize()
+                      .clipToBounds()
+                      .onSizeChanged { viewH = it.height }
+                      .scrollable(state = scrollState, orientation = Orientation.Vertical)
+                      .pointerInput(Unit) {
+                          detectTapGestures(
+                              onPress = { off ->
+                                  val i = ((off.y + scrollY) / rowPx).toInt()
+                                  pressed = if (i >= 0 && i < rowsNow.size) i else -1
+                                  tryAwaitRelease()
+                                  pressed = -1
+                              },
+                              onTap = { off ->
+                                  val i = ((off.y + scrollY) / rowPx).toInt()
+                                  if (i >= 0 && i < rowsNow.size) clickNow(i)
+                              },
+                              onLongPress = { off ->
+                                  val i = ((off.y + scrollY) / rowPx).toInt()
+                                  if (i >= 0 && i < rowsNow.size) longNow(i)
+                              }
+                          )
+                      }
+              ) {
+                  val list = rowsNow
+                  val h = size.height
+                  val max = (list.size * rowPx - h).coerceAtLeast(0f)
+                  val sy = scrollY.coerceIn(0f, max)
+                  val first = (sy / rowPx).toInt().coerceAtLeast(0)
+                  val last = minOf(list.size - 1, ((sy + h) / rowPx).toInt())
+                  val padL = 14.dp.toPx()
+                  val icon = 24.dp.toPx()
+                  val radius = CornerRadius(6.dp.toPx())
+                  val textX = padL + icon + 12.dp.toPx()
+                  val textW = (size.width - textX - 6.dp.toPx()).coerceAtLeast(10f)
+                  val line = 0.5.dp.toPx()
+                  for (i in first..last) {
+                      val r = list[i]
+                      val top = i * rowPx - sy
+                      val on = i == pressed
+                      if (on) {
+                          drawRect(Color.White, Offset(0f, top), Size(size.width, rowPx))
+                      } else if (r.active) {
+                          drawRect(Color(0xFF2D2D2D), Offset(0f, top), Size(size.width, rowPx))
+                      }
+                      val iy = top + (rowPx - icon) / 2f
+                      val ib = Favicons.get(r.iconKey)
+                      if (ib != null) {
+                          drawRoundRect(Color(0xFFEFEFEF), Offset(padL, iy), Size(icon, icon), radius)
+                          val inset = icon * 0.12f
+                          val side = (icon - 2f * inset).toInt()
+                          drawImage(
+                              image = ib,
+                              dstOffset = IntOffset((padL + inset).toInt(), (iy + inset).toInt()),
+                              dstSize = IntSize(side, side)
+                          )
+                      } else {
+                          drawRoundRect(groupColor(r.iconKey), Offset(padL, iy), Size(icon, icon), radius)
+                          val lt = measurer.measure(groupLetter(r.iconKey), letterStyle)
+                          drawText(
+                              textLayoutResult = lt,
+                              topLeft = Offset(padL + (icon - lt.size.width) / 2f, iy + (icon - lt.size.height) / 2f)
+                          )
+                      }
+                      drawText(
+                          textMeasurer = measurer,
+                          text = r.title,
+                          topLeft = Offset(textX, top + 8.5.dp.toPx()),
+                          style = if (on) titleStyleOn else titleStyle,
+                          overflow = TextOverflow.Ellipsis,
+                          softWrap = false,
+                          maxLines = 1,
+                          size = Size(textW, 18.dp.toPx())
+                      )
+                      drawText(
+                          textMeasurer = measurer,
+                          text = r.sub,
+                          topLeft = Offset(textX, top + 25.dp.toPx()),
+                          style = if (on) subStyleOn else subStyle,
+                          overflow = TextOverflow.Ellipsis,
+                          softWrap = false,
+                          maxLines = 1,
+                          size = Size(textW, 16.dp.toPx())
+                      )
+                      drawRect(Field, Offset(0f, top + rowPx - line), Size(size.width, line))
+                  }
+              }
+          }
+          EOF
+
           cat > app/src/main/java/com/grey/gecko/Touch.kt <<'EOF'
           package com.grey.gecko
 
@@ -10099,19 +10272,13 @@ jobs:
                   }
                   Body {
                       if (hist.isEmpty()) EmptyNote("No history yet.")
-                      LazyColumn(Modifier.weight(1f)) {
-                          items(hist) { e ->
+                      val histRows = remember(hist) {
+                          hist.map { e ->
                               val host = android.net.Uri.parse(e.url).host ?: e.url
-                              SheetRow(
-                                  title = e.title.ifBlank { e.url },
-                                  sub = host + " · " + fmt.format(java.util.Date(e.time)),
-                                  active = false,
-                                  onClick = { onOpen(e.url) },
-                                  onRemove = null,
-                                  leading = { FaviconBox(keyOfUrl(e.url), 24.dp, 6.dp, 12) }
-                              )
+                              DrawnRow(e.title.ifBlank { e.url }, host + " · " + fmt.format(java.util.Date(e.time)), keyOfUrl(e.url))
                           }
                       }
+                      DrawnList(histRows, Modifier.weight(1f), onClick = { i -> onOpen(hist[i].url) })
                   }
               }
               if (confirmClear) {
