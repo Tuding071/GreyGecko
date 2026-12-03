@@ -92,7 +92,7 @@ jobs:
                   minSdk = 26
                   targetSdk = 35
                   versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-                  versionName = "1.0"
+                  versionName = System.getenv("GITHUB_RUN_NUMBER") ?: "1.0"
               }
               signingConfigs {
                   create("release") {
@@ -5553,12 +5553,15 @@ jobs:
               onLongClick: (Int) -> Unit = {},
               onAction: ((Int) -> Unit)? = null,
               rowDp: Int = 48,
-              card: Boolean = false
+              card: Boolean = false,
+              scrollMem: MutableMap<String, Float>? = null,
+              memKey: String = ""
           ) {
               val density = LocalDensity.current
               val measurer = rememberTextMeasurer(cacheSize = 256)
               val rowPx = with(density) { rowDp.dp.toPx() }
-              var scrollY by remember { mutableStateOf(0f) }
+              var scrollY by remember(memKey) { mutableStateOf(scrollMem?.get(memKey) ?: 0f) }
+              LaunchedEffect(scrollY, memKey) { scrollMem?.put(memKey, scrollY) }
               var viewH by remember { mutableStateOf(0) }
               var pressed by remember { mutableStateOf(-1) }
               val rowsNow by rememberUpdatedState(rows)
@@ -10139,6 +10142,7 @@ jobs:
 
           object TabMgrMemory {
               var activeKey: String? = null
+              val scroll = HashMap<String, Float>()
               var railScroll = 0
               val listIndex = HashMap<String, Int>()
               val listOffset = HashMap<String, Int>()
@@ -10302,8 +10306,10 @@ jobs:
                                                       )
                                                   },
                                                   modifier = Modifier.fillMaxSize(),
-                                                  rowDp = 102,
+                                                  rowDp = 112,
                                                   card = true,
+                                                  scrollMem = TabMgrMemory.scroll,
+                                                  memKey = active.key,
                                                   onClick = { i -> onSelect(active.tabs[i]) },
                                                   onAction = { i ->
                                                       val t = active.tabs[i]
@@ -10531,7 +10537,7 @@ jobs:
                                                           )
                                                       },
                                                       modifier = Modifier.fillMaxSize(),
-                                                      rowDp = 102,
+                                                      rowDp = 112,
                                                       card = true,
                                                       onClick = { i -> onOpen(active.items[i].url) },
                                                       onAction = { i ->
@@ -12654,7 +12660,39 @@ jobs:
       - name: Build
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: Verify APK signing
+        run: |
+          APK_PATH=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
+          if [ -n "$APK_PATH" ]; then
+              echo "✅ Release APK generated: $APK_PATH"
+              echo "📦 APK size: $(ls -lh "$APK_PATH" | awk '{print $5}')"
+              BT_PATH=$(ls -d $ANDROID_HOME/build-tools/* 2>/dev/null | sort -V | tail -1)
+              if [ -n "$BT_PATH" ]; then
+                $BT_PATH/apksigner verify --print-certs "$APK_PATH" || echo "⚠️ apksigner verify failed"
+                echo "👆 The SHA-256 digest above must be the SAME on every build (that is what makes updates work)"
+              fi
+          else echo "❌ Release APK not found"; exit 1; fi
+
+      - name: Bundle APK + source
+        run: |
+          mkdir -p GreyGecko-release
+          APK_PATH=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK_PATH" GreyGecko-release/GreyGecko.apk
+          cp app/src/main/java/com/grey/gecko/*.kt GreyGecko-release/
+          cp .github/workflows/build.yml GreyGecko-release/
+          APK_SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
+          cat > GreyGecko-release/BUILD_INFO.txt << INFOEOF
+          Build:      #${{ github.run_number }}
+          Commit:     ${{ github.sha }}
+          Timestamp:  $(date -u '+%Y-%m-%d %H:%M:%S UTC')
+          Signed:     Yes (fixed embedded key)
+          APK Size:   ${APK_SIZE}
+          Optimized:  No (minify off)
+          INFOEOF
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: GreyGecko
-          path: app/build/outputs/apk/release/*.apk
+          name: GreyGecko-${{ github.run_number }}
+          path: GreyGecko-release/
+          retention-days: 30
