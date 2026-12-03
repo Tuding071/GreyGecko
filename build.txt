@@ -5517,6 +5517,7 @@ jobs:
           import androidx.compose.ui.text.font.FontWeight
           import androidx.compose.ui.text.rememberTextMeasurer
           import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.Constraints
           import androidx.compose.ui.unit.IntOffset
           import androidx.compose.ui.unit.IntSize
           import androidx.compose.ui.unit.dp
@@ -5633,16 +5634,19 @@ jobs:
                               topLeft = Offset(padL + (icon - lt.size.width) / 2f, iy + (icon - lt.size.height) / 2f)
                           )
                       }
-                      drawText(
-                          textMeasurer = measurer,
-                          text = r.title,
-                          topLeft = Offset(textX, top + 8.5.dp.toPx()),
-                          style = if (on) titleStyleOn else titleStyle,
-                          overflow = TextOverflow.Ellipsis,
-                          softWrap = false,
-                          maxLines = 1,
-                          size = Size(textW, 18.dp.toPx())
-                      )
+                      val tl = measurer.measure(
+                      text = r.title,
+                      style = titleStyle,
+                      overflow = TextOverflow.Ellipsis,
+                      softWrap = false,
+                      maxLines = 1,
+                      constraints = Constraints(maxWidth = textW.toInt().coerceAtLeast(1))
+                  )
+                  drawText(
+                      textLayoutResult = tl,
+                      color = if (on) Color.Black else Color.White,
+                      topLeft = Offset(textX, top + 8.5.dp.toPx())
+                  )
                       drawText(
                           textMeasurer = measurer,
                           text = r.sub,
@@ -9063,6 +9067,7 @@ jobs:
                                   modifier = Modifier.background(Bar)
                               ) {
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🎥", fontSize = 16.sp) },
                                       text = { Text("Video grabber", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9082,6 +9087,7 @@ jobs:
 
                                   DropdownMenuItem(
                                       enabled = grabberOn,
+                                      leadingIcon = { Text("🛑", fontSize = 16.sp) },
                                       text = {
                                           Column {
                                               Text("Grab only", color = if (grabberOn) Color.White else Color(0xFF777777))
@@ -9108,6 +9114,7 @@ jobs:
                                   )
 
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🖼", fontSize = 16.sp) },
                                       text = { Text("Block images", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9127,6 +9134,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("⏯", fontSize = 16.sp) },
                                       text = { Text("Block video autoplay", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9146,6 +9154,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🔇", fontSize = 16.sp) },
                                       text = { Text("Block audio", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9163,6 +9172,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🚫", fontSize = 16.sp) },
                                       text = { Text("Block pop-ups", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9181,6 +9191,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                  leadingIcon = { Text("🔖", fontSize = 16.sp) },
                                   text = { Text(if (marked) "Remove bookmark" else "Add to bookmark", color = Color.White) },
                                       onClick = {
                                           menu = false
@@ -9201,22 +9212,27 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🕘", fontSize = 16.sp) },
                                       text = { Text("History", color = Color.White) },
                                       onClick = { menu = false; onHistory() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("⭐", fontSize = 16.sp) },
                                       text = { Text("Bookmarks", color = Color.White) },
                                       onClick = { menu = false; onBookmarks() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("📜", fontSize = 16.sp) },
                                       text = { Text("Scripts", color = Color.White) },
                                       onClick = { menu = false; onScripts() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🧹", fontSize = 16.sp) },
                                       text = { Text("Ad filters", color = Color.White) },
                                       onClick = { menu = false; onFilters() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🙈", fontSize = 16.sp) },
                                       text = { Text("Hide element", color = Color.White) },
                                       onClick = {
                                           menu = false
@@ -9229,23 +9245,28 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("🧩", fontSize = 16.sp) },
                                       text = { Text("Element rules", color = Color.White) },
                                       onClick = { menu = false; onElements() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("⬇", fontSize = 16.sp) },
                                       text = { Text("Downloads", color = Color.White) },
                                       onClick = { menu = false; onDownloads() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("👤", fontSize = 16.sp) },
                                       text = { Text("Profiles", color = Color.White) },
                                       onClick = { menu = false; onProfiles() }
                                   )
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("⏺", fontSize = 16.sp) },
                                       text = { Text(if (Capture.recording) "Capture  ● REC" else "Capture", color = Color.White) },
                                       onClick = { menu = false; onCapture() }
                                   )
                                   if (Capture.recording) {
                                       DropdownMenuItem(
+                                          leadingIcon = { Text("📍", fontSize = 16.sp) },
                                           text = { Text("Mark moment", color = Color.White) },
                                           onClick = { menu = false; markDlg = true }
                                       )
@@ -9253,6 +9274,7 @@ jobs:
 
 
                                   DropdownMenuItem(
+                                      leadingIcon = { Text("📋", fontSize = 16.sp) },
                                       text = { Text("Logcat", color = Color.White) },
                                       onClick = { menu = false; onLogs() }
                                   )
@@ -10377,15 +10399,11 @@ jobs:
                           BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                               val railW = (maxWidth * 0.38f).coerceIn(120.dp, 160.dp)
                               Row(Modifier.fillMaxSize()) {
-                                  Column(
-                                      Modifier
-                                          .width(railW)
-                                          .fillMaxHeight()
-                                          .background(Bar)
-                                          .verticalScroll(rememberScrollState())
-                                          .padding(vertical = 8.dp)
+                                  LazyColumn(
+                                      Modifier.width(railW).fillMaxHeight().background(Bar),
+                                      contentPadding = PaddingValues(vertical = 8.dp)
                                   ) {
-                                      for (g in groups) {
+                                      items(groups, key = { it.key }) { g ->
                                           RailItem(
                                               g.key,
                                               if (g.key == "newtab") "Other" else g.key,
@@ -10398,34 +10416,31 @@ jobs:
                                       }
                                   }
                                   Box(Modifier.width(0.5.dp).fillMaxHeight().background(Field))
-                                  Column(
-                                      Modifier
-                                          .weight(1f)
-                                          .fillMaxHeight()
-                                          .verticalScroll(rememberScrollState())
-                                          .padding(12.dp)
+                                  LazyColumn(
+                                      Modifier.weight(1f).fillMaxHeight(),
+                                      contentPadding = PaddingValues(12.dp)
                                   ) {
                                       if (active != null) {
-                                          Text(
-                                              (if (active.key == "newtab") "Other" else active.key).uppercase(),
-                                              color = Soft,
-                                              fontSize = 11.sp,
-                                              fontWeight = FontWeight.SemiBold,
-                                              letterSpacing = 0.5.sp,
-                                              modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp)
-                                          )
-                                          for (e in active.items) {
-                                              key(e.url) {
-                                                  BookmarkCard(
-                                                      e,
-                                                      closing = BookmarkStore.closing.contains(e.url),
-                                                      onClick = { onOpen(e.url) },
-                                                      onToggleClose = {
-                                                          if (BookmarkStore.closing.contains(e.url)) BookmarkStore.undoRemove(e.url)
-                                                          else BookmarkStore.requestRemove(e.url)
-                                                      }
-                                                  )
-                                              }
+                                          item(key = "header") {
+                                              Text(
+                                                  (if (active.key == "newtab") "Other" else active.key).uppercase(),
+                                                  color = Soft,
+                                                  fontSize = 11.sp,
+                                                  fontWeight = FontWeight.SemiBold,
+                                                  letterSpacing = 0.5.sp,
+                                                  modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp)
+                                              )
+                                          }
+                                          items(active.items, key = { it.url }) { e ->
+                                              BookmarkCard(
+                                                  e,
+                                                  closing = BookmarkStore.closing.contains(e.url),
+                                                  onClick = { onOpen(e.url) },
+                                                  onToggleClose = {
+                                                      if (BookmarkStore.closing.contains(e.url)) BookmarkStore.undoRemove(e.url)
+                                                      else BookmarkStore.requestRemove(e.url)
+                                                  }
+                                              )
                                           }
                                       }
                                   }
