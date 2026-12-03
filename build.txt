@@ -32,20 +32,13 @@ jobs:
           echo "GECKO_VERSION=$VER" >> $GITHUB_ENV
           echo "Using GeckoView $VER"
 
-      - name: Test keystore cache
-        id: ks
-        uses: actions/cache@v4
-        with:
-          path: keystore
-          key: test-keystore-v1
-
-      - name: Create test keystore
-        if: steps.ks.outputs.cache-hit != 'true'
+      # FIXED SIGNING KEY (same as GreyB Keyboard): every build is signed by the SAME key,
+      # so builds update over the installed app. Never change this block.
+      - name: Restore fixed signing keystore
         run: |
-          mkdir -p keystore
-          keytool -genkeypair -keystore keystore/test.jks -storepass testkey123 \
-            -keypass testkey123 -alias test -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=Test, O=Test, C=PH"
+          mkdir -p app
+          echo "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" | base64 -d > app/release.keystore
+          ls -l app/release.keystore
 
       - name: Generate project
         run: |
@@ -98,21 +91,22 @@ jobs:
                   applicationId = "com.grey.gecko"
                   minSdk = 26
                   targetSdk = 35
-                  versionCode = 1
+                  versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
                   versionName = "1.0"
               }
               signingConfigs {
-                  create("test") {
-                      storeFile = file(System.getenv("KEYSTORE_PATH"))
-                      storePassword = "testkey123"
-                      keyAlias = "test"
-                      keyPassword = "testkey123"
+                  create("release") {
+                      storeFile = file("release.keystore")
+                      storeType = "pkcs12"
+                      storePassword = "greyb2024"
+                      keyAlias = "greyb"
+                      keyPassword = "greyb2024"
                   }
               }
               buildTypes {
                   release {
                       isMinifyEnabled = false
-                      signingConfig = signingConfigs.getByName("test")
+                      signingConfig = signingConfigs.getByName("release")
                   }
               }
               compileOptions {
@@ -5519,6 +5513,8 @@ jobs:
           import androidx.compose.ui.text.rememberTextMeasurer
           import androidx.compose.ui.text.style.TextOverflow
           import androidx.compose.ui.unit.Constraints
+          import androidx.compose.ui.graphics.drawscope.DrawScope
+          import androidx.compose.ui.text.TextMeasurer
           import androidx.compose.ui.graphics.ImageBitmap
           import androidx.compose.ui.graphics.drawscope.Stroke
           import androidx.compose.ui.unit.IntOffset
@@ -5527,6 +5523,25 @@ jobs:
           import androidx.compose.ui.unit.sp
 
           class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false, val closing: Boolean = false, val thumb: ImageBitmap? = null)
+
+          private fun DrawScope.drawActionPill(closing: Boolean, right: Float, top: Float, h: Float, m: TextMeasurer) {
+              if (closing) {
+                  val al = m.measure("Undo", TextStyle(color = Color.Black, fontSize = 11.sp, fontWeight = FontWeight.SemiBold))
+                  val pw = al.size.width + 20.dp.toPx()
+                  val ph = 26.dp.toPx()
+                  val px = right - 14.dp.toPx() - pw
+                  val py = top + (h - ph) / 2f
+                  drawRoundRect(Color.White, Offset(px, py), Size(pw, ph), CornerRadius(13.dp.toPx()))
+                  drawText(textLayoutResult = al, topLeft = Offset(px + 10.dp.toPx(), py + (ph - al.size.height) / 2f))
+              } else {
+                  val xs = 26.dp.toPx()
+                  val px = right - 14.dp.toPx() - xs
+                  val py = top + (h - xs) / 2f
+                  drawRoundRect(Field, Offset(px, py), Size(xs, xs), CornerRadius(xs / 2f))
+                  val xl = m.measure("×", TextStyle(color = Soft, fontSize = 16.sp))
+                  drawText(textLayoutResult = xl, topLeft = Offset(px + (xs - xl.size.width) / 2f, py + (xs - xl.size.height) / 2f))
+              }
+          }
 
           // One view that draws every visible row itself: no row composables, no per-row state.
           // Rows are 48 dp tall. A pressed row turns white with black text (favicons keep their colors).
@@ -5664,10 +5679,7 @@ jobs:
                               constraints = Constraints(maxWidth = tW.toInt().coerceAtLeast(1))
                           )
                           drawText(textLayoutResult = tlc, color = if (on) Color.Black else Color.White, topLeft = Offset(tStart, cy + (ch - tlc.size.height) / 2f))
-                          if (onAction != null) {
-                              val al = measurer.measure(if (r.closing) "Undo" else "×", actionStyle)
-                              drawText(textLayoutResult = al, topLeft = Offset(size.width - 28.dp.toPx() - al.size.width / 2f, cy + (ch - al.size.height) / 2f))
-                          }
+                          if (onAction != null) drawActionPill(r.closing, size.width, cy, ch, measurer)
                           continue
                       }
                       if (on) {
@@ -5718,10 +5730,7 @@ jobs:
                           maxLines = 1,
                           size = Size(textW, 16.dp.toPx())
                       )
-                      if (onAction != null) {
-                          val al = measurer.measure(if (r.closing) "Undo" else "×", actionStyle)
-                          drawText(textLayoutResult = al, topLeft = Offset(size.width - 28.dp.toPx() - al.size.width / 2f, top + (rowPx - al.size.height) / 2f))
-                      }
+                      if (onAction != null) drawActionPill(r.closing, size.width, top, rowPx, measurer)
                       drawRect(Field, Offset(0f, top + rowPx - line), Size(size.width, line))
                   }
               }
@@ -10293,7 +10302,7 @@ jobs:
                                                       )
                                                   },
                                                   modifier = Modifier.fillMaxSize(),
-                                                  rowDp = 96,
+                                                  rowDp = 102,
                                                   card = true,
                                                   onClick = { i -> onSelect(active.tabs[i]) },
                                                   onAction = { i ->
@@ -10494,31 +10503,44 @@ jobs:
                                       }
                                   }
                                   Box(Modifier.width(0.5.dp).fillMaxHeight().background(Field))
-                                  LazyColumn(
-                                      Modifier.weight(1f).fillMaxHeight(),
-                                      contentPadding = PaddingValues(12.dp)
-                                  ) {
+                                  Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp)) {
                                       if (active != null) {
-                                          item(key = "header") {
+                                          Row(
+                                              Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
+                                              verticalAlignment = Alignment.CenterVertically
+                                          ) {
+                                              FaviconBox(active.key, 18.dp, 4.dp, 10)
+                                              Spacer(Modifier.width(8.dp))
                                               Text(
                                                   (if (active.key == "newtab") "Other" else active.key).uppercase(),
                                                   color = Soft,
                                                   fontSize = 11.sp,
                                                   fontWeight = FontWeight.SemiBold,
-                                                  letterSpacing = 0.5.sp,
-                                                  modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp)
+                                                  letterSpacing = 0.5.sp
                                               )
                                           }
-                                          items(active.items, key = { it.url }) { e ->
-                                              BookmarkCard(
-                                                  e,
-                                                  closing = BookmarkStore.closing.contains(e.url),
-                                                  onClick = { onOpen(e.url) },
-                                                  onToggleClose = {
-                                                      if (BookmarkStore.closing.contains(e.url)) BookmarkStore.undoRemove(e.url)
-                                                      else BookmarkStore.requestRemove(e.url)
-                                                  }
-                                              )
+                                          Box(Modifier.weight(1f).fillMaxWidth()) {
+                                              key(active.key) {
+                                                  DrawnList(
+                                                      rows = active.items.map { e ->
+                                                          DrawnRow(
+                                                              e.title.ifBlank { e.url },
+                                                              e.url,
+                                                              keyOfUrl(e.url),
+                                                              closing = BookmarkStore.closing.contains(e.url)
+                                                          )
+                                                      },
+                                                      modifier = Modifier.fillMaxSize(),
+                                                      rowDp = 102,
+                                                      card = true,
+                                                      onClick = { i -> onOpen(active.items[i].url) },
+                                                      onAction = { i ->
+                                                          val e = active.items[i]
+                                                          if (BookmarkStore.closing.contains(e.url)) BookmarkStore.undoRemove(e.url)
+                                                          else BookmarkStore.requestRemove(e.url)
+                                                      }
+                                                  )
+                                              }
                                           }
                                       }
                                   }
@@ -12630,8 +12652,6 @@ jobs:
           EOF
 
       - name: Build
-        env:
-          KEYSTORE_PATH: ${{ github.workspace }}/keystore/test.jks
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v4
