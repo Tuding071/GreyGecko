@@ -5642,7 +5642,7 @@ jobs:
                       val on = i == pressed
                       if (card) {
                           val cardPad = 6.dp.toPx()
-                          val cx = 10.dp.toPx()
+                          val cx = 4.dp.toPx()
                           val cw = size.width - 2f * cx
                           val ch = rowPx - 2f * cardPad
                           val cy = top + cardPad
@@ -10276,7 +10276,7 @@ jobs:
                                   }
                               }
                               Box(Modifier.width(0.5.dp).fillMaxHeight().background(Field))
-                              Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp)) {
+                              Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp, vertical = 12.dp)) {
                                   if (active != null) {
                                       Row(
                                           Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
@@ -10509,7 +10509,7 @@ jobs:
                                       }
                                   }
                                   Box(Modifier.width(0.5.dp).fillMaxHeight().background(Field))
-                                  Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp)) {
+                                  Column(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 4.dp, vertical = 12.dp)) {
                                       if (active != null) {
                                           Row(
                                               Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
@@ -12678,8 +12678,8 @@ jobs:
           mkdir -p GreyGecko-release
           APK_PATH=$(ls app/build/outputs/apk/release/*.apk | head -1)
           cp "$APK_PATH" GreyGecko-release/GreyGecko.apk
-          cp app/src/main/java/com/grey/gecko/*.kt GreyGecko-release/
-          cp .github/workflows/build.yml GreyGecko-release/
+          cp app/src/main/java/com/grey/gecko/*.kt GreyGecko-release/ || echo "::warning::no Kotlin sources found"
+          for f in build.txt build_yml.txt .github/workflows/build.yml; do if [ -f "$f" ]; then cp "$f" GreyGecko-release/; break; fi; done
           APK_SIZE=$(ls -lh "$APK_PATH" | awk '{print $5}')
           cat > GreyGecko-release/BUILD_INFO.txt << INFOEOF
           Build:      #${{ github.run_number }}
