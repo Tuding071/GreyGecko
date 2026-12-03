@@ -5519,12 +5519,14 @@ jobs:
           import androidx.compose.ui.text.rememberTextMeasurer
           import androidx.compose.ui.text.style.TextOverflow
           import androidx.compose.ui.unit.Constraints
+          import androidx.compose.ui.graphics.ImageBitmap
+          import androidx.compose.ui.graphics.drawscope.Stroke
           import androidx.compose.ui.unit.IntOffset
           import androidx.compose.ui.unit.IntSize
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
 
-          class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false, val closing: Boolean = false)
+          class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false, val closing: Boolean = false, val thumb: ImageBitmap? = null)
 
           // One view that draws every visible row itself: no row composables, no per-row state.
           // Rows are 48 dp tall. A pressed row turns white with black text (favicons keep their colors).
@@ -5534,11 +5536,13 @@ jobs:
               modifier: Modifier = Modifier,
               onClick: (Int) -> Unit,
               onLongClick: (Int) -> Unit = {},
-              onAction: ((Int) -> Unit)? = null
+              onAction: ((Int) -> Unit)? = null,
+              rowDp: Int = 48,
+              card: Boolean = false
           ) {
               val density = LocalDensity.current
               val measurer = rememberTextMeasurer(cacheSize = 256)
-              val rowPx = with(density) { 48.dp.toPx() }
+              val rowPx = with(density) { rowDp.dp.toPx() }
               var scrollY by remember { mutableStateOf(0f) }
               var viewH by remember { mutableStateOf(0) }
               var pressed by remember { mutableStateOf(-1) }
@@ -5618,6 +5622,54 @@ jobs:
                       val r = list[i]
                       val top = i * rowPx - sy
                       val on = i == pressed
+                      if (card) {
+                          val cardPad = 6.dp.toPx()
+                          val cx = 10.dp.toPx()
+                          val cw = size.width - 2f * cx
+                          val ch = rowPx - 2f * cardPad
+                          val cy = top + cardPad
+                          val cr = CornerRadius(12.dp.toPx())
+                          drawRoundRect(if (on) Color.White else if (r.closing) Color(0xFF4A2A2A) else Bar, Offset(cx, cy), Size(cw, ch), cr)
+                          if (r.active && !on) drawRoundRect(TmGreen, Offset(cx, cy), Size(cw, ch), cr, style = Stroke(2.dp.toPx()))
+                          val th = 84.dp.toPx()
+                          val tx = cx + 8.dp.toPx()
+                          val ty = cy + (ch - th) / 2f
+                          drawRoundRect(Field, Offset(tx, ty), Size(th, th), CornerRadius(8.dp.toPx()))
+                          val tb = r.thumb
+                          if (tb != null) {
+                              val sw = minOf(tb.width, tb.height)
+                              drawImage(
+                                  tb,
+                                  srcOffset = IntOffset((tb.width - sw) / 2, (tb.height - sw) / 2),
+                                  srcSize = IntSize(sw, sw),
+                                  dstOffset = IntOffset(tx.toInt(), ty.toInt()),
+                                  dstSize = IntSize(th.toInt(), th.toInt())
+                              )
+                          } else {
+                              val ib = Favicons.get(r.iconKey)
+                              if (ib != null) {
+                                  val fs = 44.dp.toPx()
+                                  val fo = (th - fs) / 2f
+                                  drawImage(ib, dstOffset = IntOffset((tx + fo).toInt(), (ty + fo).toInt()), dstSize = IntSize(fs.toInt(), fs.toInt()))
+                              }
+                          }
+                          val tStart = tx + th + 12.dp.toPx()
+                          val tW = (size.width - tStart - 12.dp.toPx() - (if (onAction != null) 56.dp.toPx() else 0f)).coerceAtLeast(10f)
+                          val tlc = measurer.measure(
+                              text = r.title,
+                              style = titleStyle,
+                              overflow = TextOverflow.Ellipsis,
+                              softWrap = true,
+                              maxLines = 3,
+                              constraints = Constraints(maxWidth = tW.toInt().coerceAtLeast(1))
+                          )
+                          drawText(textLayoutResult = tlc, color = if (on) Color.Black else Color.White, topLeft = Offset(tStart, cy + (ch - tlc.size.height) / 2f))
+                          if (onAction != null) {
+                              val al = measurer.measure(if (r.closing) "Undo" else "×", actionStyle)
+                              drawText(textLayoutResult = al, topLeft = Offset(size.width - 28.dp.toPx() - al.size.width / 2f, cy + (ch - al.size.height) / 2f))
+                          }
+                          continue
+                      }
                       if (on) {
                           drawRect(Color.White, Offset(0f, top), Size(size.width, rowPx))
                       } else if (r.active) {
@@ -10236,10 +10288,13 @@ jobs:
                                                           android.net.Uri.parse(t.url).host ?: t.url,
                                                           keyOfUrl(t.url),
                                                           active = t === tabs.current,
-                                                          closing = tabs.closingIds.contains(t.id)
+                                                          closing = tabs.closingIds.contains(t.id),
+                                                          thumb = t.thumb
                                                       )
                                                   },
                                                   modifier = Modifier.fillMaxSize(),
+                                                  rowDp = 96,
+                                                  card = true,
                                                   onClick = { i -> onSelect(active.tabs[i]) },
                                                   onAction = { i ->
                                                       val t = active.tabs[i]
