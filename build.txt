@@ -136,6 +136,7 @@ jobs:
               implementation("androidx.compose.ui:ui")
               implementation("androidx.compose.animation:animation")
               implementation("androidx.compose.material3:material3")
+              implementation("androidx.compose.material:material-icons-extended")
               implementation("androidx.activity:activity-compose:1.9.3")
               implementation("androidx.core:core-ktx:1.15.0")
           }
@@ -8064,6 +8065,9 @@ jobs:
           import androidx.compose.foundation.layout.*
           import androidx.compose.foundation.lazy.LazyColumn
           import androidx.compose.foundation.lazy.items
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.*
+          import androidx.compose.material3.Icon
           import androidx.compose.foundation.rememberScrollState
           import androidx.compose.foundation.shape.CircleShape
           import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9067,7 +9071,7 @@ jobs:
                                   modifier = Modifier.background(Bar)
                               ) {
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🎥", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Videocam, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Video grabber", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9087,7 +9091,7 @@ jobs:
 
                                   DropdownMenuItem(
                                       enabled = grabberOn,
-                                      leadingIcon = { Text("🛑", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Link, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = {
                                           Column {
                                               Text("Grab only", color = if (grabberOn) Color.White else Color(0xFF777777))
@@ -9114,7 +9118,7 @@ jobs:
                                   )
 
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🖼", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.ImageNotSupported, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Block images", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9134,7 +9138,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("⏯", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.PlayDisabled, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Block video autoplay", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9154,7 +9158,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🔇", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.VolumeOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Block audio", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9172,7 +9176,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🚫", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Block pop-ups", color = Color.White) },
                                       trailingIcon = {
                                           Switch(
@@ -9191,7 +9195,7 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                  leadingIcon = { Text("🔖", fontSize = 16.sp) },
+                                  leadingIcon = { Icon(if (marked) Icons.Filled.BookmarkRemove else Icons.Filled.BookmarkAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                   text = { Text(if (marked) "Remove bookmark" else "Add to bookmark", color = Color.White) },
                                       onClick = {
                                           menu = false
@@ -9212,27 +9216,27 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🕘", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.History, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("History", color = Color.White) },
                                       onClick = { menu = false; onHistory() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("⭐", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Bookmarks, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Bookmarks", color = Color.White) },
                                       onClick = { menu = false; onBookmarks() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("📜", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Code, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Scripts", color = Color.White) },
                                       onClick = { menu = false; onScripts() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🧹", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Ad filters", color = Color.White) },
                                       onClick = { menu = false; onFilters() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🙈", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Hide element", color = Color.White) },
                                       onClick = {
                                           menu = false
@@ -9245,28 +9249,28 @@ jobs:
                                       }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("🧩", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Element rules", color = Color.White) },
                                       onClick = { menu = false; onElements() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("⬇", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Downloads", color = Color.White) },
                                       onClick = { menu = false; onDownloads() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("👤", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Profiles", color = Color.White) },
                                       onClick = { menu = false; onProfiles() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("⏺", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.FiberManualRecord, contentDescription = null, tint = if (Capture.recording) Color(0xFFFF4D4D) else Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text(if (Capture.recording) "Capture  ● REC" else "Capture", color = Color.White) },
                                       onClick = { menu = false; onCapture() }
                                   )
                                   if (Capture.recording) {
                                       DropdownMenuItem(
-                                          leadingIcon = { Text("📍", fontSize = 16.sp) },
+                                          leadingIcon = { Icon(Icons.Filled.Place, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                           text = { Text("Mark moment", color = Color.White) },
                                           onClick = { menu = false; markDlg = true }
                                       )
@@ -9274,7 +9278,7 @@ jobs:
 
 
                                   DropdownMenuItem(
-                                      leadingIcon = { Text("📋", fontSize = 16.sp) },
+                                      leadingIcon = { Icon(Icons.Filled.BugReport, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Logcat", color = Color.White) },
                                       onClick = { menu = false; onLogs() }
                                   )
@@ -10063,7 +10067,8 @@ jobs:
           object TabMgrMemory {
               var activeKey: String? = null
               var railScroll = 0
-              val listScroll = HashMap<String, Int>()
+              val listIndex = HashMap<String, Int>()
+              val listOffset = HashMap<String, Int>()
               var curIdAtOpen: Int? = null
           }
 
@@ -10092,15 +10097,19 @@ jobs:
                   ?: groups.firstOrNull { it.key == curKey }
                   ?: groups.firstOrNull()
               val railScroll = rememberScrollState(mem.railScroll)
-              val listScroll = remember(active?.key) {
-                  androidx.compose.foundation.ScrollState(mem.listScroll[active?.key ?: ""] ?: 0)
+              val listState = remember(active?.key) {
+                  androidx.compose.foundation.lazy.LazyListState(
+                      mem.listIndex[active?.key ?: ""] ?: 0,
+                      mem.listOffset[active?.key ?: ""] ?: 0
+                  )
               }
               LaunchedEffect(railScroll) {
                   snapshotFlow { railScroll.value }.collect { mem.railScroll = it }
               }
-              LaunchedEffect(listScroll) {
+              LaunchedEffect(listState) {
                   val k = active?.key ?: ""
-                  snapshotFlow { listScroll.value }.collect { mem.listScroll[k] = it }
+                  snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                      .collect { (i, o) -> mem.listIndex[k] = i; mem.listOffset[k] = o }
               }
               LaunchedEffect(active?.key) { mem.activeKey = active?.key }
 
@@ -10190,40 +10199,38 @@ jobs:
                                   }
                               }
                               Box(Modifier.width(0.5.dp).fillMaxHeight().background(Field))
-                              Column(
-                                  Modifier
-                                      .weight(1f)
-                                      .fillMaxHeight()
-                                      .verticalScroll(listScroll)
-                                      .padding(12.dp)
+                              LazyColumn(
+                                  Modifier.weight(1f).fillMaxHeight(),
+                                  state = listState,
+                                  contentPadding = PaddingValues(12.dp)
                               ) {
                                   if (active != null) {
-                                      Row(
-                                          Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
-                                          verticalAlignment = Alignment.CenterVertically
-                                      ) {
-                                          FaviconBox(active.key, 18.dp, 4.dp, 10)
-                                          Spacer(Modifier.width(8.dp))
-                                          Text(
-                                              active.label.uppercase(),
-                                              color = Soft,
-                                              fontSize = 11.sp,
-                                              fontWeight = FontWeight.SemiBold,
-                                              letterSpacing = 0.5.sp
-                                          )
-                                      }
-                                      for (t in active.tabs) {
-                                          key(t.id) {
-                                              TabCard(
-                                                  t,
-                                                  foreground = t === tabs.current,
-                                                  closing = tabs.closingIds.contains(t.id),
-                                                  onClick = { onSelect(t) },
-                                                  onToggleClose = {
-                                                      if (tabs.closingIds.contains(t.id)) tabs.undoClose(t) else tabs.requestClose(t)
-                                                  }
+                                      item(key = "header") {
+                                          Row(
+                                              Modifier.padding(start = 4.dp, top = 2.dp, bottom = 10.dp),
+                                              verticalAlignment = Alignment.CenterVertically
+                                          ) {
+                                              FaviconBox(active.key, 18.dp, 4.dp, 10)
+                                              Spacer(Modifier.width(8.dp))
+                                              Text(
+                                                  active.label.uppercase(),
+                                                  color = Soft,
+                                                  fontSize = 11.sp,
+                                                  fontWeight = FontWeight.SemiBold,
+                                                  letterSpacing = 0.5.sp
                                               )
                                           }
+                                      }
+                                      items(active.tabs, key = { it.id }) { t ->
+                                          TabCard(
+                                              t,
+                                              foreground = t === tabs.current,
+                                              closing = tabs.closingIds.contains(t.id),
+                                              onClick = { onSelect(t) },
+                                              onToggleClose = {
+                                                  if (tabs.closingIds.contains(t.id)) tabs.undoClose(t) else tabs.requestClose(t)
+                                              }
+                                          )
                                       }
                                   }
                               }
