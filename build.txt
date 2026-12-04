@@ -3118,6 +3118,10 @@ jobs:
                           return
                       }
                       if (!d.pursue) {
+                          if (activeStemClash(d, probe)) {
+                              failItem(d, DL_ERR_DIFF)
+                              return
+                          }
                           pool.execute {
                               val clash = sameStemOtherType(fdir, probe)
                               main.post {
@@ -3590,8 +3594,33 @@ jobs:
                   val f = File(dir, name)
                   Log.d("GreyScript", "name check " + f.path + " exists=" + f.exists())
                   if (f.exists()) return true
+                  val low = name.lowercase()
                   for (o in ArrayList(items)) {
-                      if (o !== d && o.path == f.path && (o.state == DL_RUNNING || o.state == DL_QUEUED || o.state == DL_PAUSED)) return true
+                      if (o === d) continue
+                      if (!(o.state == DL_RUNNING || o.state == DL_QUEUED || o.state == DL_PAUSED)) continue
+                      if (o.path == f.path) return true
+                      val op = probeOf(o)
+                      if (op.isNotBlank() && op.lowercase() == low) return true
+                  }
+                  return false
+              }
+
+              // The file name an item will end up with, known before it has a path.
+              private fun probeOf(o: DlItem): String {
+                  if (o.name.isBlank()) return ""
+                  return if (o.kind == "hls" || o.kind == "dash") clean(o.name) + ".mp4" else clean(o.name)
+              }
+
+              // Another download in the list with the same name but a different type (name.mp4 next to name.mp3).
+              private fun activeStemClash(d: DlItem, name: String): Boolean {
+                  val low = name.lowercase()
+                  val stem = stemOf(low)
+                  for (o in ArrayList(items)) {
+                      if (o === d) continue
+                      if (!(o.state == DL_RUNNING || o.state == DL_QUEUED || o.state == DL_PAUSED)) continue
+                      val op = probeOf(o).lowercase()
+                      if (op.isBlank() || op == low) continue
+                      if (stemOf(op) == stem) return true
                   }
                   return false
               }
@@ -3729,7 +3758,7 @@ jobs:
                       d.name = name
                       throw Exception("Same filename")
                   }
-                  if (!d.pursue && sameStemOtherType(dir, name)) {
+                  if (!d.pursue && (sameStemOtherType(dir, name) || activeStemClash(d, name))) {
                       d.name = name
                       throw Exception(DL_ERR_DIFF)
                   }
@@ -3776,7 +3805,7 @@ jobs:
                                   d.name = nm
                                   throw Exception("Same filename")
                               }
-                              if (!d.pursue && sameStemOtherType(dir, nm)) {
+                              if (!d.pursue && (sameStemOtherType(dir, nm) || activeStemClash(d, nm))) {
                                   d.name = nm
                                   throw Exception(DL_ERR_DIFF)
                               }
