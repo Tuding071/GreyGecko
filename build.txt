@@ -862,7 +862,6 @@ jobs:
               if (typeof res.go === "boolean") grabOnly = res.go;
               if (typeof res.img === "boolean") blockImg = res.img;
               if (res.mute === true) browser.tabs.sendMessage(sender.tab.id, { type: "pick", cmd: "mute", on: true }).catch(function () {});
-              if (typeof res.adv === "number" && res.adv !== adVer) adLoad().catch(function () {});
               connectPort();
               var jobs = [];
               var hide = res.hide || [];
@@ -1039,257 +1038,18 @@ jobs:
             nlog("grabber unavailable: " + e);
           }
 
-          // ---- Ad blocker (network level, EasyList / ABP syntax) ----
-          var adOn = false;
+          // ---- Image blocking (Block images option). Ad blocking is done by uBlock Origin. ----
           var blockImg = false;
-          var adVer = -1;
-          var adIdx = null;
-          var adLoading = null;
-          var adBlockedN = 0;
-          var adStatTimer = null;
-          var AD_TYPES = {
-            script: "script", image: "image", imageset: "image", stylesheet: "stylesheet", css: "stylesheet",
-            xmlhttprequest: "xmlhttprequest", xhr: "xmlhttprequest", sub_frame: "subdocument", subdocument: "subdocument",
-            frame: "subdocument", media: "media", font: "font", object: "object", object_subrequest: "object",
-            "object-subrequest": "object", ping: "ping", beacon: "ping", websocket: "websocket", other: "other"
-          };
-
-          function adHost(u) {
-            try { return new URL(u).hostname.toLowerCase(); } catch (e) { return ""; }
-          }
-
-          function adBase(h) {
-            var p = h.split(".");
-            var n = p.length;
-            if (n <= 2) return h;
-            var l2 = p[n - 2];
-            if (p[n - 1].length === 2 && (l2 === "co" || l2 === "com" || l2 === "org" || l2 === "net" || l2 === "gov" || l2 === "edu" || l2 === "ac" || l2 === "ne" || l2 === "or")) {
-              return p.slice(-3).join(".");
-            }
-            return p.slice(-2).join(".");
-          }
-
-          function adHostIn(h, list) {
-            for (var i = 0; i < list.length; i++) {
-              var d = list[i];
-              if (h === d) return true;
-              if (h.length > d.length && h.slice(h.length - d.length - 1) === "." + d) return true;
-            }
-            return false;
-          }
-
-          function adToken(p) {
-            p = p.toLowerCase();
-            var best = "";
-            var re = /[a-z0-9]{3,}/g;
-            var m;
-            while ((m = re.exec(p))) {
-              var s = m.index;
-              var e = s + m[0].length;
-              var pc = s > 0 ? p.charAt(s - 1) : "";
-              var nc = e < p.length ? p.charAt(e) : "";
-              if (pc === "" || pc === "*" || nc === "" || nc === "*") continue;
-              if (m[0].length > best.length) best = m[0];
-            }
-            return best;
-          }
-
-          function adAddNet(idx, line) {
-            var exc = false;
-            if (line.charAt(0) === "@" && line.charAt(1) === "@") { exc = true; line = line.slice(2); }
-            var pat = line;
-            var opts = "";
-            var di = line.lastIndexOf("$");
-            if (di >= 0) {
-              var cand = line.slice(di + 1);
-              if (/^[a-z0-9_~,=|.*:-]+$/i.test(cand) && !(line.charAt(0) === "/" && line.charAt(line.length - 1) === "/")) {
-                pat = line.slice(0, di);
-                opts = cand;
-              }
-            }
-            if (!pat) return;
-            var r = { p: pat, re: undefined, rx: false, tp: 0, types: null, ntypes: null, dinc: null, dexc: null, imp: false };
-            if (opts) {
-              var parts = opts.split(",");
-              for (var i = 0; i < parts.length; i++) {
-                var o = parts[i];
-                if (!o) continue;
-                var val = "";
-                var neg = false;
-                var eq = o.indexOf("=");
-                if (eq > 0) { val = o.slice(eq + 1); o = o.slice(0, eq); }
-                if (o.charAt(0) === "~") { neg = true; o = o.slice(1); }
-                o = o.toLowerCase();
-                if (o === "third-party" || o === "3p") {
-                  r.tp = neg ? -1 : 1;
-                } else if (o === "first-party" || o === "1p") {
-                  r.tp = neg ? 1 : -1;
-                } else if (AD_TYPES[o]) {
-                  var t = AD_TYPES[o];
-                  if (neg) { (r.ntypes = r.ntypes || {})[t] = 1; } else { (r.types = r.types || {})[t] = 1; }
-                } else if (o === "domain") {
-                  var ds = val.split("|");
-                  for (var j = 0; j < ds.length; j++) {
-                    var d = ds[j].toLowerCase();
-                    if (!d) continue;
-                    if (d.charAt(0) === "~") { (r.dexc = r.dexc || []).push(d.slice(1)); } else { (r.dinc = r.dinc || []).push(d); }
-                  }
-                } else if (o === "important") {
-                  r.imp = true;
-                } else if (o === "match-case" || o === "all") {
-                  // ignored
-                } else {
-                  return;
-                }
-              }
-            }
-            if (pat.length > 2 && pat.charAt(0) === "/" && pat.charAt(pat.length - 1) === "/") r.rx = true;
-            var tok = r.rx ? "" : adToken(pat);
-            var bucket = exc ? idx.allow : idx.block;
-            var gen = exc ? idx.allowGen : idx.blockGen;
-            if (tok) { (bucket[tok] = bucket[tok] || []).push(r); } else { gen.push(r); }
-            idx.n++;
-          }
-
-          function adParse(text) {
-            var idx = { block: Object.create(null), blockGen: [], allow: Object.create(null), allowGen: [], n: 0 };
-            var lines = text.split("\n");
-            for (var i = 0; i < lines.length; i++) {
-              var line = lines[i].trim();
-              if (!line) continue;
-              var c0 = line.charAt(0);
-              if (c0 === "!" || c0 === "[") continue;
-              if (c0 === "#" && line.charAt(1) !== "#" && line.charAt(1) !== "@") continue;
-              var hm = /^(?:0\.0\.0\.0|127\.0\.0\.1)\s+([^\s#]+)/.exec(line);
-              if (hm) {
-                if (hm[1] !== "localhost" && hm[1].indexOf(".") > 0) adAddNet(idx, "||" + hm[1] + "^");
-                continue;
-              }
-              if (/^[a-z0-9.,~*_-]*#[@?$%]*#/i.test(line)) continue;
-              adAddNet(idx, line);
-            }
-            return idx;
-          }
-
-          function adRegex(r) {
-            var p = r.p;
-            try {
-              if (r.rx) return new RegExp(p.slice(1, -1), "i");
-              var s = "";
-              var i = 0;
-              if (p.indexOf("||") === 0) { s = "^[a-z][a-z0-9+.-]*:\\/\\/(?:[^\\/?#]*\\.)?"; i = 2; }
-              else if (p.charAt(0) === "|") { s = "^"; i = 1; }
-              var end = p.length;
-              var tail = "";
-              if (end > i && p.charAt(end - 1) === "|") { tail = "$"; end--; }
-              for (; i < end; i++) {
-                var c = p.charAt(i);
-                if (c === "*") s += ".*";
-                else if (c === "^") s += "(?:[^a-zA-Z0-9_.%-]|$)";
-                else s += c.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
-              }
-              return new RegExp(s + tail, "i");
-            } catch (e) {
-              return null;
-            }
-          }
-
-          function adTest(r, url, ctx) {
-            if (r.tp === 1 && !ctx.third) return false;
-            if (r.tp === -1 && ctx.third) return false;
-            if (r.types && !r.types[ctx.type]) return false;
-            if (r.ntypes && r.ntypes[ctx.type]) return false;
-            if (r.dexc && adHostIn(ctx.host, r.dexc)) return false;
-            if (r.dinc && !adHostIn(ctx.host, r.dinc)) return false;
-            if (r.re === undefined) r.re = adRegex(r);
-            return r.re ? r.re.test(url) : false;
-          }
-
-          function adMatch(map, gen, url, ctx) {
-            var toks = url.toLowerCase().match(/[a-z0-9]{3,}/g) || [];
-            var seen = Object.create(null);
-            for (var i = 0; i < toks.length; i++) {
-              var t = toks[i];
-              if (seen[t]) continue;
-              seen[t] = 1;
-              var b = map[t];
-              if (b) {
-                for (var j = 0; j < b.length; j++) {
-                  if (adTest(b[j], url, ctx)) return b[j];
-                }
-              }
-            }
-            for (var k = 0; k < gen.length; k++) {
-              if (adTest(gen[k], url, ctx)) return gen[k];
-            }
-            return null;
-          }
 
           function adBlockReq(d) {
-          if (blockImg && d.tabId >= 0 && (d.type === "image" || d.type === "imageset")) return { cancel: true };
-          if (!adOn || !adIdx) return;
-            if (d.tabId < 0 || d.type === "main_frame") return;
-            var u = d.url;
-            var c = u.charAt(0);
-            if (c !== "h" && c !== "w") return;
-            var host = adHost(u);
-            var ph = adHost(d.documentUrl || d.originUrl || "");
-            var ctx = {
-              type: AD_TYPES[d.type] || "other",
-              third: ph ? adBase(host) !== adBase(ph) : false,
-              host: ph || host
-            };
-            var r = adMatch(adIdx.block, adIdx.blockGen, u, ctx);
-            if (!r) return;
-            if (!r.imp && adMatch(adIdx.allow, adIdx.allowGen, u, ctx)) return;
-            adBlockedN++;
-            if (adBlockedN <= 30) nlog("ad blocked " + u);
-            if (!adStatTimer) {
-              adStatTimer = setTimeout(function () {
-                adStatTimer = null;
-                native({ type: "adstat", n: adBlockedN }).catch(function () {});
-              }, 1500);
-            }
-            return { cancel: true };
-          }
-
-          function adFetch(off, acc) {
-            return native({ type: "rules", off: off }).then(function (r) {
-              acc.push(r.text || "");
-              if (typeof r.next === "number" && r.next > off) return adFetch(r.next, acc);
-              return acc;
-            });
-          }
-
-          function adLoad() {
-            if (adLoading) return adLoading;
-            adLoading = native({ type: "adcfg" }).then(function (c) {
-              adOn = !!c.on;
-              if (!adOn) { adIdx = null; adVer = c.ver; return; }
-              if (c.ver === adVer && adIdx) return;
-              return adFetch(0, []).then(function (parts) {
-                adIdx = adParse(parts.join(""));
-                adVer = c.ver;
-                nlog("adblock loaded: " + adIdx.n + " network rules");
-                native({ type: "adinfo", n: adIdx.n }).catch(function () {});
-              });
-            }).then(function () { adLoading = null; }, function (e) { adLoading = null; throw e; });
-            return adLoading;
-          }
-
-          function adBoot(n) {
-            adLoad().catch(function () {
-              if (n < 15) setTimeout(function () { adBoot(n + 1); }, 2000);
-            });
+            if (blockImg && d.tabId >= 0 && (d.type === "image" || d.type === "imageset")) return { cancel: true };
           }
 
           try {
             browser.webRequest.onBeforeRequest.addListener(adBlockReq, { urls: ["<all_urls>"] }, ["blocking"]);
-            nlog("adblock listener ready");
           } catch (e) {
-            nlog("adblock unavailable: " + e);
+            nlog("image blocking unavailable: " + e);
           }
-          adBoot(0);
 
           // ---- Port to the app (hide element tool commands) ----
           var nport = null;
@@ -4840,10 +4600,6 @@ jobs:
 
               private fun mainFile(): java.io.File = java.io.File(profDir(), "greygecko.json")
 
-              private fun filtersDir(): java.io.File = java.io.File(dir(), "filters")
-
-              private fun appFilters(): java.io.File = java.io.File(Gecko.appCtx.filesDir, "filters")
-
               fun hasAccess(): Boolean = Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
 
               fun openSettings(c: Context) {
@@ -4879,7 +4635,6 @@ jobs:
                               return
                           }
                           restoreShared()
-                          restoreFilterFiles()
                           thumbsApp().deleteRecursively()
                           restoreThumbFiles()
                           active = true
@@ -4889,8 +4644,6 @@ jobs:
                           // No file: the file is the only source of truth, so start empty.
                           for (n in names) prefs(n).edit().clear().commit()
                           restoreShared()
-                          appFilters().deleteRecursively()
-                          restoreFilterFiles()
                           java.io.File(Gecko.appCtx.filesDir, "thumbs").deleteRecursively()
                           active = true
                           listen()
@@ -4932,7 +4685,7 @@ jobs:
                   }
               }
 
-              private val shared = listOf("filters", "adblock", "adcos", "hide", "popblock")
+              private val shared = listOf("hide", "popblock")
 
               @Volatile
               private var sharedOk = true
@@ -5000,7 +4753,7 @@ jobs:
                   if (!sharedOk) return
                   try {
                       val sf = sharedFile()
-                      if (!s.has("filters") && sf.exists() && sf.length() > 20L) return
+                      if (s.length() == 0 && sf.exists() && sf.length() > 20L) return
                       val w = JSONObject()
                       w.put("app", "GreyGecko")
                       w.put("version", 1)
@@ -5049,9 +4802,6 @@ jobs:
                       val sf = sharedFile()
                       if (sf.exists() && sf.length() > 0L) return
                       val out = JSONObject()
-                      val lists = JSONArray()
-                      val ids = HashSet<String>()
-                      val urls = HashSet<String>()
                       val hide = JSONObject()
                       val order = ArrayList<String>()
                       order.add(cur)
@@ -5065,19 +4815,6 @@ jobs:
                           } catch (e: Exception) {
                           }
                           val b = b0 ?: continue
-                          val arr = b.optJSONArray("filters")
-                          if (arr != null) {
-                              for (i in 0 until arr.length()) {
-                                  val o = arr.optJSONObject(i) ?: continue
-                                  val id = o.optString("id")
-                                  val url = o.optString("url")
-                                  if (id.isEmpty() || ids.contains(id)) continue
-                                  if (url.isNotBlank() && urls.contains(url)) continue
-                                  ids.add(id)
-                                  if (url.isNotBlank()) urls.add(url)
-                                  lists.put(o)
-                              }
-                          }
                           val h = b.optJSONObject("hide")
                           if (h != null) {
                               val ks = h.keys()
@@ -5094,11 +4831,7 @@ jobs:
                                   hide.put(host, dst)
                               }
                           }
-                          for (k in listOf("adblock", "adcos")) {
-                              if (b.has(k) && !out.has(k)) out.put(k, b.get(k))
-                          }
                       }
-                      out.put("filters", lists)
                       out.put("hide", hide)
                       writeShared(out)
                   } catch (e: Exception) {
@@ -5135,7 +4868,6 @@ jobs:
                           if (ok) {
                               val sh = sharedSnapshot()
                               writeShared(sh)
-                              syncFilters(sh)
                               syncThumbs(root)
                           }
                           ok
@@ -5143,29 +4875,6 @@ jobs:
                   } catch (e: Exception) {
                       Log.e(TAG, "backup write failed", e)
                       false
-                  }
-              }
-
-              private fun syncFilters(root: JSONObject) {
-                  try {
-                      val src = appFilters()
-                      val dst = filtersDir()
-                      val ids = HashSet<String>()
-                      val arr = root.optJSONArray("filters")
-                      if (arr != null) {
-                          for (i in 0 until arr.length()) ids.add(arr.getJSONObject(i).optString("id"))
-                      }
-                      if (ids.isEmpty()) return
-                      dst.mkdirs()
-                      for (id in ids) {
-                          val a = java.io.File(src, id + ".txt")
-                          val b = java.io.File(dst, id + ".txt")
-                          if (a.exists() && (!b.exists() || b.length() != a.length() || b.lastModified() < a.lastModified())) {
-                              a.copyTo(b, overwrite = true)
-                          }
-                      }
-                  } catch (e: Exception) {
-                      Log.e(TAG, "filter sync failed", e)
                   }
               }
 
@@ -5209,21 +4918,6 @@ jobs:
                       }
                   } catch (e: Exception) {
                       Log.e(TAG, "thumb restore failed", e)
-                  }
-              }
-
-              private fun restoreFilterFiles() {
-                  try {
-                      val files = filtersDir().listFiles() ?: return
-                      val dst = appFilters()
-                      dst.mkdirs()
-                      for (f in files) {
-                          if (!f.name.endsWith(".txt")) continue
-                          val t = java.io.File(dst, f.name)
-                          if (!t.exists() || t.length() != f.length()) f.copyTo(t, overwrite = true)
-                      }
-                  } catch (e: Exception) {
-                      Log.e(TAG, "filter restore failed", e)
                   }
               }
 
@@ -6590,230 +6284,523 @@ jobs:
           }
           EOF
 
-          cat > app/src/main/java/com/grey/gecko/Filters.kt <<'EOF'
+          cat > app/src/main/java/com/grey/gecko/Exts.kt <<'EOF'
           package com.grey.gecko
 
-          import android.content.Context
           import android.util.Log
-          import org.json.JSONArray
+          import androidx.activity.compose.BackHandler
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.gestures.detectTapGestures
+          import androidx.compose.foundation.layout.*
+          import androidx.compose.foundation.rememberScrollState
+          import androidx.compose.foundation.verticalScroll
+          import androidx.compose.material3.*
+          import androidx.compose.runtime.*
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.text.style.TextOverflow
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import androidx.compose.ui.viewinterop.AndroidView
+          import kotlinx.coroutines.delay
           import org.json.JSONObject
+          import org.mozilla.geckoview.AllowOrDeny
+          import org.mozilla.geckoview.GeckoResult
+          import org.mozilla.geckoview.GeckoRuntime
+          import org.mozilla.geckoview.GeckoSession
+          import org.mozilla.geckoview.GeckoView
+          import org.mozilla.geckoview.WebExtension
+          import org.mozilla.geckoview.WebExtensionController
 
-          class FilterList(
-              val id: String,
-              var name: String,
-              var url: String,
-              var enabled: Boolean,
-              var count: Int,
-              var updated: Long
-          )
+          object Exts {
+              const val UBO_API = "https://services.addons.mozilla.org/api/v5/addons/addon/ublock-origin/"
+              const val UBO_LATEST = "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"
+              const val BUILTIN_ID = "scripts@grey.gecko"
 
-          object Filters {
-              @Volatile
-              var ver = 1
-              @Volatile
-              var blocked = 0
-              @Volatile
-              var loadedNet = 0
-              @Volatile
-              var loadedCos = 0
-              private var cache: String? = null
-              private var cacheVer = -1
+              val list = mutableStateListOf<WebExtension>()
+              val actions = mutableStateMapOf<String, WebExtension.Action>()
+              var status by mutableStateOf("")
+              var busy by mutableStateOf(false)
+              var popupSession by mutableStateOf<GeckoSession?>(null)
+              var popupTitle by mutableStateOf("")
+              var popupExt: WebExtension? = null
+              var navTick by mutableStateOf(0)
+              var tabs: TabManager? = null
+              var rt: GeckoRuntime? = null
+              private var activeSession: GeckoSession? = null
+              private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-              private fun sp() = Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE)
+              private val actionDelegate = object : WebExtension.ActionDelegate {
+                  override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) {
+                      if (session == null) {
+                          main.post { actions[extension.id] = action }
+                      }
+                  }
 
-              private fun dir(): java.io.File {
-                  val d = java.io.File(Gecko.appCtx.filesDir, "filters")
-                  d.mkdirs()
-                  return d
+                  override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? {
+                      return popup(extension)
+                  }
+
+                  override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? {
+                      return popup(extension)
+                  }
               }
 
-              private fun file(id: String): java.io.File = java.io.File(dir(), id + ".txt")
+              private val tabDelegate = object : WebExtension.TabDelegate {
+                  override fun onNewTab(source: WebExtension, createDetails: WebExtension.CreateTabDetails): GeckoResult<GeckoSession>? {
+                      val u = createDetails.url
+                      Log.d("GreyExt", "tabs.create " + u)
+                      if (u != null && u.isNotBlank()) openUrl(u)
+                      return null
+                  }
 
-              @Synchronized
-              private fun bump() {
-                  ver += 1
+                  override fun onOpenOptionsPage(source: WebExtension) {
+                      val u = source.metaData?.optionsPageUrl
+                      Log.d("GreyExt", "openOptionsPage " + u)
+                      if (u != null) openUrl(u)
+                  }
               }
 
-              fun isOn(): Boolean = sp().getBoolean("adblock", true)
+              fun init(r: GeckoRuntime) {
+                  rt = r
+                  r.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+                      override fun onInstallPromptRequest(
+                          extension: WebExtension,
+                          permissions: Array<String>,
+                          origins: Array<String>,
+                          dataCollectionPermissions: Array<String>
+                      ): GeckoResult<WebExtension.PermissionPromptResponse>? {
+                          Log.d("GreyExt", "install prompt " + extension.id + " perms=" + permissions.joinToString(",") + " origins=" + origins.joinToString(","))
+                          return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, false, false))
+                      }
 
-              fun cosOn(): Boolean = sp().getBoolean("adcos", true)
+                      override fun onUpdatePrompt(
+                          extension: WebExtension,
+                          newPermissions: Array<String>,
+                          newOrigins: Array<String>,
+                          newDataCollectionPermissions: Array<String>
+                      ): GeckoResult<AllowOrDeny>? {
+                          Log.d("GreyExt", "update prompt " + extension.id)
+                          return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                      }
 
-              fun setOn(v: Boolean) {
-                  sp().edit().putBoolean("adblock", v).apply()
-                  bump()
+                      override fun onOptionalPrompt(
+                          extension: WebExtension,
+                          permissions: Array<String>,
+                          origins: Array<String>,
+                          dataCollectionPermissions: Array<String>
+                      ): GeckoResult<AllowOrDeny>? {
+                          Log.d("GreyExt", "optional prompt " + extension.id)
+                          return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+                      }
+                  })
+                  refresh()
               }
 
-              fun setCos(v: Boolean) {
-                  sp().edit().putBoolean("adcos", v).apply()
-                  bump()
+              private fun hook(e: WebExtension) {
+                  e.setActionDelegate(actionDelegate)
+                  e.setTabDelegate(tabDelegate)
               }
 
-              @Synchronized
-              fun load(): MutableList<FilterList> {
-                  val out = mutableListOf<FilterList>()
+              fun refresh() {
+                  val c = rt?.webExtensionController ?: return
+                  c.list().accept(
+                      { l ->
+                          main.post {
+                              list.clear()
+                              if (l != null) {
+                                  for (e in l) {
+                                      if (e.id != BUILTIN_ID) {
+                                          list.add(e)
+                                          hook(e)
+                                      }
+                                  }
+                              }
+                              Log.d("GreyExt", "extensions: " + list.size)
+                          }
+                      },
+                      { e -> Log.e("GreyExt", "list failed", e) }
+                  )
+              }
+
+              fun installUbo() {
+                  if (busy) return
+                  busy = true
+                  status = "Looking up uBlock Origin…"
+                  Thread {
+                      var url = UBO_LATEST
+                      try {
+                          val con = java.net.URL(UBO_API).openConnection() as java.net.HttpURLConnection
+                          con.connectTimeout = 15000
+                          con.readTimeout = 15000
+                          val txt = con.inputStream.bufferedReader().use { it.readText() }
+                          val u = JSONObject(txt).getJSONObject("current_version").getJSONObject("file").getString("url")
+                          if (u.startsWith("https://")) url = u
+                      } catch (e: Exception) {
+                          Log.d("GreyExt", "AMO lookup failed, using latest.xpi: " + e)
+                      }
+                      main.post { doInstall(url) }
+                  }.start()
+              }
+
+              fun installUrl(url: String) {
+                  if (busy) return
+                  busy = true
+                  doInstall(url)
+              }
+
+              private fun doInstall(url: String) {
+                  val c = rt?.webExtensionController
+                  if (c == null) {
+                      busy = false
+                      status = "Browser engine not ready"
+                      return
+                  }
+                  status = "Installing…"
+                  Log.d("GreyExt", "install " + url)
+                  c.install(url).accept(
+                      { ext ->
+                          main.post {
+                              busy = false
+                              if (ext != null) {
+                                  hook(ext)
+                                  status = "Installed " + (ext.metaData?.name ?: ext.id) + ". Reload the page."
+                                  Log.d("GreyExt", "installed " + ext.id)
+                              } else {
+                                  status = "Install returned nothing"
+                              }
+                              refresh()
+                          }
+                      },
+                      { e ->
+                          main.post {
+                              busy = false
+                              status = "Install failed: " + (e?.message ?: e.toString())
+                              Log.e("GreyExt", "install failed", e)
+                          }
+                      }
+                  )
+              }
+
+              fun setEnabled(e: WebExtension, on: Boolean) {
+                  val c = rt?.webExtensionController ?: return
+                  val r = if (on) c.enable(e, WebExtensionController.EnableSource.USER) else c.disable(e, WebExtensionController.EnableSource.USER)
+                  r.accept(
+                      { ne ->
+                          main.post {
+                              if (ne != null) hook(ne)
+                              status = if (on) "Enabled. Reload the page." else "Disabled"
+                              refresh()
+                          }
+                      },
+                      { ex ->
+                          main.post {
+                              status = "Failed: " + ex?.message
+                              refresh()
+                          }
+                      }
+                  )
+              }
+
+              fun remove(e: WebExtension) {
+                  val c = rt?.webExtensionController ?: return
+                  c.uninstall(e).accept(
+                      { _ ->
+                          main.post {
+                              actions.remove(e.id)
+                              status = "Removed"
+                              refresh()
+                          }
+                      },
+                      { ex -> main.post { status = "Remove failed: " + ex?.message } }
+                  )
+              }
+
+              fun update(e: WebExtension) {
+                  val c = rt?.webExtensionController ?: return
+                  status = "Checking for update…"
+                  c.update(e).accept(
+                      { ne ->
+                          main.post {
+                              if (ne != null) hook(ne)
+                              status = if (ne != null) "Updated to " + (ne.metaData?.version ?: "") else "Already up to date"
+                              refresh()
+                          }
+                      },
+                      { ex -> main.post { status = "Update failed: " + ex?.message } }
+                  )
+              }
+
+              fun primaryExt(): WebExtension? {
+                  for (e in list) {
+                      if (e.metaData?.enabled == true && actions.containsKey(e.id)) return e
+                  }
+                  return null
+              }
+
+              fun clickAction(e: WebExtension) {
+                  val a = actions[e.id]
+                  if (a == null) {
+                      status = "No toolbar button available yet"
+                      return
+                  }
                   try {
-                      val arr = JSONArray(sp().getString("filters", "[]") ?: "[]")
-                      for (i in 0 until arr.length()) {
-                          val o = arr.getJSONObject(i)
-                          out.add(
-                              FilterList(
-                                  o.getString("id"),
-                                  o.optString("name"),
-                                  o.optString("url"),
-                                  o.optBoolean("on", true),
-                                  o.optInt("n"),
-                                  o.optLong("t")
-                              )
-                          )
+                      a.click()
+                  } catch (ex: Exception) {
+                      Log.e("GreyExt", "click failed", ex)
+                      status = "Could not open: " + ex.message
+                  }
+              }
+
+              fun openOptions(e: WebExtension) {
+                  val u = e.metaData?.optionsPageUrl
+                  if (u == null) {
+                      status = "This extension has no settings page"
+                  } else {
+                      openUrl(u)
+                  }
+              }
+
+              fun openUrl(u: String) {
+                  main.post {
+                      closePopup()
+                      tabs?.newTab(u, true)
+                      navTick += 1
+                  }
+              }
+
+              private fun popup(ext: WebExtension): GeckoResult<GeckoSession>? {
+                  Log.d("GreyExt", "popup requested by " + ext.id)
+                  val old = popupSession
+                  if (old != null) {
+                      try {
+                          old.close()
+                      } catch (e: Exception) {
                       }
-                  } catch (e: Exception) {
-                      Log.e("GreyScript", "filters load failed", e)
                   }
-                  return out
+                  val s = GeckoSession()
+                  popupExt = ext
+                  popupTitle = ext.metaData?.name ?: "Extension"
+                  popupSession = s
+                  return GeckoResult.fromValue(s)
               }
 
-              @Synchronized
-              private fun save(l: List<FilterList>) {
-                  val arr = JSONArray()
-                  for (f in l) {
-                      val o = JSONObject()
-                      o.put("id", f.id)
-                      o.put("name", f.name)
-                      o.put("url", f.url)
-                      o.put("on", f.enabled)
-                      o.put("n", f.count)
-                      o.put("t", f.updated)
-                      arr.put(o)
-                  }
-                  sp().edit().putString("filters", arr.toString()).apply()
+              fun closePopup() {
+                  val s = popupSession ?: return
+                  popupSession = null
+                  popupExt = null
+                  main.postDelayed({
+                      try {
+                          s.close()
+                      } catch (e: Exception) {
+                      }
+                  }, 300L)
               }
 
-              fun countRules(text: String): Int {
-                  var n = 0
-                  for (ln in text.lineSequence()) {
-                      val t = ln.trim()
-                      if (t.isEmpty()) continue
-                      val c = t[0]
-                      if (c == '!' || c == '[') continue
-                      if (c == '#' && !(t.length > 1 && (t[1] == '#' || t[1] == '@'))) continue
-                      n++
-                  }
-                  return n
-              }
-
-              @Synchronized
-              fun add(name: String, url: String, text: String): String {
-                  val l = load()
-                  var f = if (url.isBlank()) null else l.firstOrNull { it.url == url }
-                  if (f == null) {
-                      f = FilterList(Store.newId(), name, url, true, 0, 0L)
-                      l.add(f)
-                  }
-                  file(f.id).writeText(text)
-                  f.count = countRules(text)
-                  f.updated = System.currentTimeMillis()
-                  save(l)
-                  bump()
-                  return f.id
-              }
-
-              @Synchronized
-              fun remove(id: String) {
-                  val l = load()
-                  l.removeAll { it.id == id }
-                  save(l)
+              fun activate(s: GeckoSession?) {
+                  val c = rt?.webExtensionController ?: return
+                  if (s == null || s === activeSession) return
                   try {
-                      file(id).delete()
+                      val old = activeSession
+                      if (old != null && old.isOpen) c.setTabActive(old, false)
+                      c.setTabActive(s, true)
+                      activeSession = s
                   } catch (e: Exception) {
-                  }
-                  bump()
-              }
-
-              @Synchronized
-              fun setEnabled(id: String, v: Boolean) {
-                  val l = load()
-                  for (f in l) {
-                      if (f.id == id) f.enabled = v
-                  }
-                  save(l)
-                  bump()
-              }
-
-              private fun nameFromUrl(url: String): String = try {
-                  val u = java.net.URL(url)
-                  val s = u.path.substringAfterLast('/').removeSuffix(".txt")
-                  if (s.isBlank()) u.host else s
-              } catch (e: Exception) {
-                  url
-              }
-
-              fun addFromUrl(url: String, name: String): String {
-                  if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                      return "Link must start with http:// or https://"
-                  }
-                  return try {
-                      val t = httpGet(url)
-                      if (countRules(t) == 0) {
-                          "No rules found at that URL"
-                      } else {
-                          add(name.ifBlank { nameFromUrl(url) }, url, t)
-                          ""
-                      }
-                  } catch (e: Exception) {
-                      e.message ?: "Download failed"
+                      Log.e("GreyExt", "setTabActive failed", e)
                   }
               }
+          }
 
-              fun refresh(id: String): String {
-                  val f = load().firstOrNull { it.id == id } ?: return "List not found"
-                  if (f.url.isBlank()) return "No URL for this list"
-                  return try {
-                      val t = httpGet(f.url)
-                      if (countRules(t) == 0) {
-                          "No rules found at that URL"
-                      } else {
-                          add(f.name, f.url, t)
-                          ""
-                      }
-                  } catch (e: Exception) {
-                      e.message ?: "Download failed"
+          @Composable
+          fun ExtUrlDialog(onDismiss: () -> Unit) {
+              var url by remember { mutableStateOf("") }
+              AlertDialog(
+                  onDismissRequest = onDismiss,
+                  containerColor = Bar,
+                  title = { Text("Install extension from URL", color = Color.White) },
+                  text = {
+                      OutlinedTextField(
+                          value = url,
+                          onValueChange = { url = it },
+                          singleLine = true,
+                          colors = fieldColors(),
+                          placeholder = { Text("https://…/extension.xpi", color = Color(0xFF999999)) }
+                      )
+                  },
+                  confirmButton = {
+                      TextButton(onClick = {
+                          val u = url.trim()
+                          if (u.startsWith("https://")) {
+                              Exts.installUrl(u)
+                              onDismiss()
+                          }
+                      }) { Text("Install", color = Color.White) }
+                  },
+                  dismissButton = {
+                      TextButton(onClick = onDismiss) { Text("Cancel", color = Color.White) }
                   }
-              }
+              )
+          }
 
-              @Synchronized
-              fun combined(): String {
-                  val c = cache
-                  if (c != null && cacheVer == ver) return c
-                  val sb = StringBuilder()
-                  if (isOn()) {
-                      for (f in load()) {
-                          if (!f.enabled) continue
-                          try {
-                              sb.append(file(f.id).readText())
-                              sb.append('\n')
-                          } catch (e: Exception) {
+          @Composable
+          fun ExtensionsScreen(onBack: () -> Unit) {
+              var showUrl by remember { mutableStateOf(false) }
+              var sel by remember { mutableStateOf<WebExtension?>(null) }
+              LaunchedEffect(Unit) { Exts.refresh() }
+              Column(Modifier.fillMaxSize()) {
+                  Header {
+                      TextButton(onClick = onBack) { Text("←", color = Color.White, fontSize = 20.sp) }
+                      Text("Extensions", color = Color.White, fontSize = 18.sp)
+                      Spacer(Modifier.weight(1f))
+                      TextButton(onClick = { showUrl = true }) { Text("URL", color = Color.White) }
+                  }
+                  Body {
+                      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                          var hasUbo = false
+                          for (x in Exts.list) {
+                              if (x.id.startsWith("uBlock0@")) hasUbo = true
+                          }
+                          if (!hasUbo) {
+                              Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                  Button(
+                                      onClick = { Exts.installUbo() },
+                                      enabled = !Exts.busy,
+                                      colors = ButtonDefaults.buttonColors(containerColor = Btn, contentColor = Color.White)
+                                  ) { Text("Get uBlock Origin") }
+                              }
+                              EmptyNote("Installs uBlock Origin from the Firefox add-ons store (about 6 MB). Reload the page after installing.")
+                          }
+                          if (Exts.status.isNotBlank()) {
+                              Text(Exts.status, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                          }
+                          Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFF333333)))
+                          if (Exts.list.isEmpty()) {
+                              EmptyNote("No extensions installed.")
+                          }
+                          for (e in Exts.list) {
+                              key(e.id) {
+                                  val en = e.metaData?.enabled == true
+                                  Row(
+                                      Modifier.fillMaxWidth().clickable { sel = e }.padding(horizontal = 12.dp, vertical = 10.dp),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Column(Modifier.weight(1f)) {
+                                          Text(
+                                              e.metaData?.name ?: e.id,
+                                              color = if (en) Color.White else Color(0xFF888888),
+                                              fontSize = 14.sp,
+                                              maxLines = 1,
+                                              overflow = TextOverflow.Ellipsis
+                                          )
+                                          Text(
+                                              "v" + (e.metaData?.version ?: "?") + (if (Exts.actions.containsKey(e.id)) " · toolbar button ready" else ""),
+                                              color = Soft,
+                                              fontSize = 12.sp,
+                                              maxLines = 1,
+                                              overflow = TextOverflow.Ellipsis
+                                          )
+                                      }
+                                      Switch(
+                                          checked = en,
+                                          onCheckedChange = { v -> Exts.setEnabled(e, v) },
+                                          colors = switchColors()
+                                      )
+                                  }
+                                  Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFF333333)))
+                              }
                           }
                       }
                   }
-                  val s = sb.toString()
-                  cache = s
-                  cacheVer = ver
-                  return s
               }
-
-              @Synchronized
-              fun dropCache() {
-                  cache = null
+              if (showUrl) ExtUrlDialog { showUrl = false }
+              val s = sel
+              if (s != null) {
+                  AlertDialog(
+                      onDismissRequest = { sel = null },
+                      containerColor = Bar,
+                      title = { Text(s.metaData?.name ?: s.id, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                      text = {
+                          Column {
+                              MenuRow("Open popup") { sel = null; Exts.clickAction(s) }
+                              MenuRow("Settings / dashboard") { sel = null; Exts.openOptions(s) }
+                              MenuRow("Check for update") { sel = null; Exts.update(s) }
+                              MenuRow("Remove") { sel = null; Exts.remove(s) }
+                          }
+                      },
+                      confirmButton = {},
+                      dismissButton = {
+                          TextButton(onClick = { sel = null }) { Text("Close", color = Color.White) }
+                      }
+                  )
               }
+          }
 
-              fun chunk(all: String, off: Int): Pair<String, Int> {
-                  if (off >= all.length) return Pair("", -1)
-                  var end = minOf(all.length, off + 300000)
-                  if (end < all.length) {
-                      val nl = all.lastIndexOf('\n', end)
-                      if (nl > off) end = nl + 1
+          @Composable
+          fun ExtPopupOverlay() {
+              val s = Exts.popupSession ?: return
+              var ready by remember(s) { mutableStateOf(false) }
+              BackHandler(true) { Exts.closePopup() }
+              LaunchedEffect(s) {
+                  var n = 0
+                  while (!s.isOpen && n < 4) {
+                      delay(50)
+                      n++
                   }
-                  return Pair(all.substring(off, end), if (end >= all.length) -1 else end)
+                  if (!s.isOpen) {
+                      try {
+                          val r = Exts.rt
+                          if (r != null) s.open(r)
+                      } catch (e: Exception) {
+                          Log.e("GreyExt", "popup open failed", e)
+                      }
+                  }
+                  Log.d("GreyExt", "popup session open=" + s.isOpen)
+                  ready = true
+              }
+              Column(
+                  Modifier
+                      .fillMaxSize()
+                      .background(BG)
+                      .pointerInput(Unit) { detectTapGestures { } }
+              ) {
+                  Header {
+                      TextButton(onClick = { Exts.closePopup() }) { Text("←", color = Color.White, fontSize = 20.sp) }
+                      Text(
+                          Exts.popupTitle,
+                          color = Color.White,
+                          fontSize = 18.sp,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                          modifier = Modifier.weight(1f)
+                      )
+                      val pe = Exts.popupExt
+                      if (pe != null) {
+                          TextButton(onClick = { Exts.openOptions(pe) }) { Text("Dashboard", color = Color.White) }
+                      }
+                  }
+                  Box(Modifier.weight(1f).fillMaxWidth()) {
+                      AndroidView(
+                          factory = { c -> GeckoView(c) },
+                          update = { v ->
+                              if (ready && s.isOpen && v.session !== s) {
+                                  try {
+                                      v.setSession(s)
+                                  } catch (e: Exception) {
+                                      Log.e("GreyExt", "popup setSession failed", e)
+                                  }
+                              }
+                          },
+                          onRelease = { v ->
+                              try {
+                                  v.releaseSession()
+                              } catch (e: Exception) {
+                              }
+                          },
+                          modifier = Modifier.fillMaxSize()
+                      )
+                  }
               }
           }
           EOF
@@ -8286,7 +8273,6 @@ jobs:
                                   reply.put("scripts", arr)
                                   reply.put("grabber", Videos.enabled)
                                   reply.put("go", Videos.enabled && Videos.grabOnly)
-                                  reply.put("adv", Filters.ver)
                                   reply.put("img", Saver.images())
                                   reply.put("mute", Saver.mute())
                                   val hostName = try { android.net.Uri.parse(url).host ?: "" } catch (e: Exception) { "" }
@@ -8303,21 +8289,6 @@ jobs:
                                   reply.put("grabber", Videos.enabled)
                                   reply.put("go", Videos.enabled && Videos.grabOnly)
                               }
-                              "adcfg" -> {
-                                  reply.put("on", Filters.isOn())
-                                  reply.put("cos", Filters.cosOn())
-                                  reply.put("ver", Filters.ver)
-                              }
-                              "rules" -> {
-                                  val all = Filters.combined()
-                                  val ch = Filters.chunk(all, m.optInt("off", 0))
-                                  reply.put("text", ch.first)
-                                  reply.put("next", ch.second)
-                                  if (ch.second < 0) Filters.dropCache()
-                              }
-                              "adstat" -> {
-                                  Filters.blocked = m.optInt("n")
-                              }
                               "pickstate" -> {
                                   HideTool.onState(m.optBoolean("has"), m.optString("desc"), m.optBoolean("previewing"), m.optString("note"))
                               }
@@ -8326,10 +8297,6 @@ jobs:
                               }
                               "hidereset" -> {
                                   HideRules.clear(m.optString("host"))
-                              }
-                              "adinfo" -> {
-                                  Filters.loadedNet = m.optInt("n")
-                                  Filters.loadedCos = m.optInt("c")
                               }
                               "video" -> {
                                   reply.put("grabber", Videos.enabled)
@@ -8389,6 +8356,7 @@ jobs:
                           },
                           { e -> Log.e("GreyScript", "extension install failed", e) }
                       )
+                  Exts.init(r)
                   return r
               }
           }
@@ -8429,6 +8397,7 @@ jobs:
                   Thread { Updater.autoCheck() }.start()
                   tabs = TabManager(runtime)
                   Videos.tabs = tabs
+                  Exts.tabs = tabs
                   tabs.restore()
                   setContent { App(tabs) }
               }
@@ -8453,6 +8422,7 @@ jobs:
 
               override fun onDestroy() {
                   Videos.tabs = null
+                  Exts.tabs = null
                   if (::tabs.isInitialized) {
                       tabs.saveNow()
                       tabs.closeAll()
@@ -8586,9 +8556,11 @@ jobs:
                   BackHandler(screen != "browser") {
                       screen = when (screen) {
                           "guide", "editor" -> "scripts"
-                          "filterguide" -> "filters"
                           else -> "browser"
                       }
+                  }
+                  LaunchedEffect(Exts.navTick) {
+                      if (Exts.navTick > 0) screen = "browser"
                   }
                   Column(
                       Modifier
@@ -8613,12 +8585,12 @@ jobs:
                               onHistory = { screen = "history" },
                               onBookmarks = { screen = "bookmarks" },
                               onScripts = { screen = "scripts" },
-                              onFilters = { screen = "filters" },
                               onElements = { screen = "elements" },
                               onDownloads = { screen = "downloads" },
                               onProfiles = { screen = "profiles" },
                               onCapture = { screen = "capture" },
-                              onLogs = { screen = "logs" }
+                              onLogs = { screen = "logs" },
+                              onExtensions = { screen = "extensions" }
                           )
                           StartupWarmup(tabs)
                           if (screen != "browser") {
@@ -8667,20 +8639,17 @@ jobs:
                                       )
                                       "editor" -> EditorScreen(editId) { screen = "scripts" }
                                       "guide" -> GuideScreen { screen = "scripts" }
-                                      "filters" -> FiltersScreen(
-                                          onBack = { screen = "browser" },
-                                          onGuide = { screen = "filterguide" }
-                                      )
-                                      "filterguide" -> FilterGuideScreen { screen = "filters" }
                                       "elements" -> ElementRulesScreen { screen = "browser" }
                                       "downloads" -> DownloadsScreen { screen = "browser" }
                                       "profiles" -> ProfilesScreen(tabs) { screen = "browser" }
                                       "capture" -> CaptureScreen { screen = "browser" }
                                       "logs" -> LogScreen { screen = "browser" }
+                                      "extensions" -> ExtensionsScreen { screen = "browser" }
                                       else -> {}
                                   } } }
                               }
                           }
+                          ExtPopupOverlay()
                       }
                   }
               }
@@ -8862,10 +8831,8 @@ jobs:
                           Box(Modifier.fillMaxSize()) { BookmarksScreen(tabs, { }, { _ -> }) }
                           Box(Modifier.fillMaxSize()) { DownloadsScreen({ }) }
                           Box(Modifier.fillMaxSize()) { ScriptsScreen({ }, { _ -> }, { }) }
-                          Box(Modifier.fillMaxSize()) { FiltersScreen({ }, { }) }
                           Box(Modifier.fillMaxSize()) { ElementRulesScreen({ }) }
                           Box(Modifier.fillMaxSize()) { GuideScreen({ }) }
-                          Box(Modifier.fillMaxSize()) { FilterGuideScreen({ }) }
                       }
                       Box(
                           Modifier.fillMaxSize().background(BG),
@@ -8980,12 +8947,12 @@ jobs:
               onHistory: () -> Unit,
               onBookmarks: () -> Unit,
               onScripts: () -> Unit,
-              onFilters: () -> Unit,
               onElements: () -> Unit,
               onDownloads: () -> Unit,
               onProfiles: () -> Unit,
               onCapture: () -> Unit,
-              onLogs: () -> Unit
+              onLogs: () -> Unit,
+              onExtensions: () -> Unit
           ) {
               val cur = tabs.current
               val ctx = LocalContext.current
@@ -9307,10 +9274,18 @@ jobs:
                                       onClick = { menu = false; onScripts() }
                                   )
                                   DropdownMenuItem(
-                                      leadingIcon = { Icon(Icons.Filled.FilterAlt, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
-                                      text = { Text("Ad filters", color = Color.White) },
-                                      onClick = { menu = false; onFilters() }
+                                      leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                                      text = { Text("Extensions", color = Color.White) },
+                                      onClick = { menu = false; onExtensions() }
                                   )
+                                  val extPrimary = Exts.primaryExt()
+                                  if (extPrimary != null) {
+                                      DropdownMenuItem(
+                                          leadingIcon = { Icon(Icons.Filled.Shield, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
+                                          text = { Text(extPrimary.metaData?.name ?: "Extension", color = Color.White) },
+                                          onClick = { menu = false; Exts.clickAction(extPrimary) }
+                                      )
+                                  }
                                   DropdownMenuItem(
                                       leadingIcon = { Icon(Icons.Filled.VisibilityOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
                                       text = { Text("Hide element", color = Color.White) },
@@ -9422,6 +9397,7 @@ jobs:
                                   val s = cur?.session
                                   if (s != null) {
                                       if (v.session !== s) v.setSession(s)
+                                      Exts.activate(s)
                                   } else if (v.session != null) {
                                       v.releaseSession()
                                   }
@@ -10982,371 +10958,6 @@ jobs:
                           TextButton(onClick = { showDelete = false }) { Text("Cancel", color = Color.White) }
                       }
                   )
-              }
-          }
-
-          const val FILTER_GUIDE = """WHAT IT DOES
-          Blocks ad and tracker network requests before they load, using the standard EasyList (Adblock Plus) rule format.
-
-          HOW TO ADD A LIST
-          1. Tap Add next to a list below. Or copy its link, tap URL on the Ad filters screen, paste it and tap Download.
-          2. Or save a rules .txt file on your phone and tap Import.
-          3. Reload the page. The Ad filters screen shows how many rules loaded and how many requests were blocked.
-
-          TIPS
-          - EasyList plus EasyPrivacy is a good start. More lists means more memory and a slower start.
-          - Use the switch on a list to turn it off without deleting it. Tap a list to update or delete it.
-          - If a site breaks, turn Ad blocking off, reload, and see if the filters caused it.
-
-          SUPPORTED
-          Domain rules (||example.com^), anchors, wildcards, exceptions (@@), hosts-format lines, and the options script, image, stylesheet, xmlhttprequest, subdocument, media, font, ping, other, third-party, domain= and important.
-
-          NOT SUPPORTED (these rules are skipped)
-          Element hiding (##), scriptlets (##+js), and redirect, csp and removeparam rules. To remove a leftover empty box yourself, use Hide element in the menu. YouTube video ads and some anti-adblock walls will still show.
-
-          POP-UPS AND REDIRECTS
-          The menu switch Block pop-ups stops new windows that a page opens without a tap from you, and pages that send you to another site on their own. Each time something is blocked, a prompt at the bottom asks Allow or Block. Allow opens just that one (a redirect loads in the tab it came from). Block keeps it blocked and the same address stays quiet for 30 seconds. If you ignore the prompt for 15 seconds it counts as Block.
-          It also stops new windows opened by invisible layers over the page and by scripts that click links for you. Real taps on buttons and links, windows on the same site and sign-in windows (Google, Apple, Microsoft, Facebook, GitHub and similar) are opened without asking.
-          Limits: it cannot tell an ad from a wanted window when a visible button opens it. Some pages redirect on their own on purpose (link timers, slow sign-in). Tap Allow when that happens.
-
-          TRACKING PROTECTION
-          Always on. Cookies and site data of third-party content are kept separate for each site you visit (Total Cookie Protection), so an ad or widget embedded on two sites cannot recognise you across them. Sites you visit directly keep their own cookies, so remember-me and recommendations still work on that site. Known tracking cookies are purged, tracking parameters like fbclid are removed from links, other sites only get your site's address (not the full page address) as referrer, Global Privacy Control is sent, and WebRTC no longer exposes your local network address.
-          Limits: this does not stop a site from recognising you by itself, and it does not hide the sites you visit from your network. A few embedded sign-in widgets may need you to sign in on the site itself.
-
-          The lists below belong to their maintainers. Links are not checked by this app."""
-
-          class FilterLink(val name: String, val url: String, val note: String)
-
-          val FILTER_LINKS = listOf(
-              FilterLink("EasyList", "https://easylist.to/easylist/easylist.txt", "Main ad list. Start here."),
-              FilterLink("EasyPrivacy", "https://ublockorigin.github.io/uAssets/thirdparties/easyprivacy.txt", "Trackers and analytics."),
-              FilterLink("uBlock filters", "https://ublockorigin.github.io/uAssets/filters/filters.min.txt", "uBlock Origin's own ad rules."),
-              FilterLink("uBlock annoyances", "https://ublockorigin.github.io/uAssets/filters/annoyances.txt", "Popups, cookie banners, overlays."),
-              FilterLink("AdGuard Base", "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt", "AdGuard's ad rules. Use together with EasyList."),
-              FilterLink("AdGuard Mobile Ads", "https://filters.adtidy.org/extension/ublock/filters/11.txt", "Extra rules for mobile ads."),
-              FilterLink("AdGuard Tracking Protection", "https://filters.adtidy.org/extension/ublock/filters/3.txt", "Tracker rules."),
-              FilterLink("AdGuard Popup Overlays", "https://filters.adtidy.org/extension/ublock/filters/19.txt", "Popups and overlays."),
-              FilterLink("StevenBlack hosts", "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts", "Ad and malware domains in hosts format. Large.")
-          )
-
-          fun displayName(ctx: Context, uri: android.net.Uri): String {
-              var n = ""
-              try {
-                  ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                      if (c.moveToFirst()) {
-                          val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                          if (i >= 0) n = c.getString(i) ?: ""
-                      }
-                  }
-              } catch (e: Exception) {
-              }
-              return n.removeSuffix(".txt").ifBlank { "Imported list" }
-          }
-
-          @Composable
-          fun FilterToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-              Row(
-                  Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                  verticalAlignment = Alignment.CenterVertically
-              ) {
-                  Text(label, color = Color.White, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                  Switch(checked = checked, onCheckedChange = onChange, colors = switchColors())
-              }
-          }
-
-          @Composable
-          fun UrlListDialog(onDismiss: () -> Unit, onAdded: () -> Unit) {
-              val scope = rememberCoroutineScope()
-              var url by remember { mutableStateOf("") }
-              var err by remember { mutableStateOf("") }
-              var busy by remember { mutableStateOf(false) }
-              AlertDialog(
-                  onDismissRequest = { if (!busy) onDismiss() },
-                  containerColor = Bar,
-                  title = { Text("Add filter list from URL", color = Color.White) },
-                  text = {
-                      Column {
-                          OutlinedTextField(
-                              value = url,
-                              onValueChange = { url = it; err = "" },
-                              singleLine = true,
-                              colors = fieldColors(),
-                              placeholder = { Text("https://easylist.to/easylist/easylist.txt", color = Color(0xFF999999)) }
-                          )
-                          if (err.isNotBlank()) {
-                              Text(err, color = Danger, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-                          }
-                      }
-                  },
-                  confirmButton = {
-                      TextButton(onClick = {
-                          val u = url.trim()
-                          if (u.isNotEmpty() && !busy) {
-                              busy = true
-                              err = "Downloading…"
-                              scope.launch {
-                                  val r = withContext(Dispatchers.IO) { Filters.addFromUrl(u, "") }
-                                  busy = false
-                                  if (r.isEmpty()) onAdded() else err = r
-                              }
-                          }
-                      }) { Text("Download", color = Color.White) }
-                  },
-                  dismissButton = {
-                      TextButton(onClick = { if (!busy) onDismiss() }) { Text("Cancel", color = Color.White) }
-                  }
-              )
-          }
-
-          @Composable
-          fun FiltersScreen(onBack: () -> Unit, onGuide: () -> Unit) {
-              val ctx = LocalContext.current
-              val scope = rememberCoroutineScope()
-              var lists by remember { mutableStateOf(Filters.load()) }
-              var on by remember { mutableStateOf(Filters.isOn()) }
-
-              var status by remember { mutableStateOf("") }
-              var busy by remember { mutableStateOf(false) }
-              var showUrl by remember { mutableStateOf(false) }
-              var sel by remember { mutableStateOf<FilterList?>(null) }
-              var blocked by remember { mutableStateOf(Filters.blocked) }
-              var loadedNet by remember { mutableStateOf(Filters.loadedNet) }
-              var loadedCos by remember { mutableStateOf(Filters.loadedCos) }
-              val fmt = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.SHORT) }
-              fun reload() { lists = Filters.load() }
-
-              LaunchedEffect(Unit) {
-                  while (true) {
-                      blocked = Filters.blocked
-                      loadedNet = Filters.loadedNet
-                      loadedCos = Filters.loadedCos
-                      delay(1000)
-                  }
-              }
-
-              val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                  if (uri != null && !busy) {
-                      busy = true
-                      status = "Importing…"
-                      scope.launch {
-                          val r = withContext(Dispatchers.IO) {
-                              try {
-                                  val t = ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                                  if (Filters.countRules(t) == 0) {
-                                      "ERR:No rules found in that file"
-                                  } else {
-                                      Filters.add(displayName(ctx, uri), "", t)
-                                      "OK"
-                                  }
-                              } catch (e: Exception) {
-                                  "ERR:" + (e.message ?: "Could not read file")
-                              }
-                          }
-                          busy = false
-                          reload()
-                          status = if (r.startsWith("ERR:")) r.substring(4) else "Imported. Reload the page."
-                      }
-                  }
-              }
-
-              Column(Modifier.fillMaxSize()) {
-                  Header {
-                      TextButton(onClick = onBack) { Text("←", color = Color.White, fontSize = 20.sp) }
-                      Text("Ad filters", color = Color.White, fontSize = 18.sp)
-                      Spacer(Modifier.width(8.dp))
-                      Box(
-                          Modifier
-                              .size(26.dp)
-                              .border(1.dp, Color(0xFF888888), CircleShape)
-                              .clickable { onGuide() },
-                          contentAlignment = Alignment.Center
-                      ) {
-                          Text("?", color = Color.White, fontSize = 14.sp)
-                      }
-                      Spacer(Modifier.weight(1f))
-                      TextButton(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Import", color = Color.White) }
-                      TextButton(onClick = { showUrl = true }) { Text("URL", color = Color.White) }
-                  }
-                  Body {
-                      Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                          FilterToggleRow("Ad blocking", on) { v ->
-                              on = v
-                              Filters.setOn(v)
-                          }
-
-                          Text(
-                              "Rules loaded: " + loadedNet + " · blocked this session: " + blocked,
-                              color = Soft,
-                              fontSize = 12.sp,
-                              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                          )
-                          Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                              if (lists.any { it.url.isNotBlank() }) {
-                                  TextButton(onClick = {
-                                      if (!busy) {
-                                          busy = true
-                                          status = "Updating…"
-                                          scope.launch {
-                                              val res = withContext(Dispatchers.IO) {
-                                                  var ok = 0
-                                                  var tot = 0
-                                                  for (f in Filters.load()) {
-                                                      if (f.url.isBlank()) continue
-                                                      tot++
-                                                      if (Filters.refresh(f.id).isEmpty()) ok++
-                                                  }
-                                                  ok.toString() + "/" + tot
-                                              }
-                                              busy = false
-                                              reload()
-                                              status = "Updated " + res + ". Reload the page."
-                                          }
-                                      }
-                                  }) { Text("Update all", color = Color.White, fontSize = 12.sp) }
-                              }
-                          }
-                          if (status.isNotBlank()) {
-                              Text(status, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
-                          }
-                          Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFF333333)))
-                          if (lists.isEmpty()) {
-                              EmptyNote("No filter lists yet. Tap URL to download one or Import to load a .txt file. Tap ? for links to popular lists.")
-                          }
-                          for (f in lists) {
-                              key(f.id) {
-                                  Row(
-                                      Modifier.fillMaxWidth().clickable { sel = f }.padding(horizontal = 12.dp, vertical = 10.dp),
-                                      verticalAlignment = Alignment.CenterVertically
-                                  ) {
-                                      Column(Modifier.weight(1f)) {
-                                          Text(
-                                              f.name,
-                                              color = if (f.enabled) Color.White else Color(0xFF888888),
-                                              fontSize = 14.sp,
-                                              maxLines = 1,
-                                              overflow = TextOverflow.Ellipsis
-                                          )
-                                          Text(
-                                              f.count.toString() + " rules" +
-                                                  (if (f.updated > 0) " · " + fmt.format(java.util.Date(f.updated)) else "") +
-                                                  (if (f.url.isBlank()) " · imported file" else " · " + hostOf(f.url)),
-                                              color = Soft,
-                                              fontSize = 12.sp,
-                                              maxLines = 1,
-                                              overflow = TextOverflow.Ellipsis
-                                          )
-                                      }
-                                      Switch(
-                                          checked = f.enabled,
-                                          onCheckedChange = { v ->
-                                              Filters.setEnabled(f.id, v)
-                                              reload()
-                                          },
-                                          colors = switchColors()
-                                      )
-                                  }
-                                  Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFF333333)))
-                              }
-                          }
-                      }
-                  }
-              }
-
-              if (showUrl) {
-                  UrlListDialog(
-                      onDismiss = { showUrl = false },
-                      onAdded = {
-                          showUrl = false
-                          reload()
-                          status = "Added. Reload the page."
-                      }
-                  )
-              }
-
-              val s = sel
-              if (s != null) {
-                  AlertDialog(
-                      onDismissRequest = { sel = null },
-                      containerColor = Bar,
-                      title = { Text(s.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                      text = {
-                          Column {
-                              if (s.url.isNotBlank()) {
-                                  MenuRow("Update now") {
-                                      sel = null
-                                      if (!busy) {
-                                          busy = true
-                                          status = "Updating…"
-                                          scope.launch {
-                                              val e = withContext(Dispatchers.IO) { Filters.refresh(s.id) }
-                                              busy = false
-                                              reload()
-                                              status = if (e.isEmpty()) "Updated " + s.name + ". Reload the page." else e
-                                          }
-                                      }
-                                  }
-                              }
-                              MenuRow("Delete") {
-                                  sel = null
-                                  Filters.remove(s.id)
-                                  reload()
-                              }
-                          }
-                      },
-                      confirmButton = {},
-                      dismissButton = {
-                          TextButton(onClick = { sel = null }) { Text("Close", color = Color.White) }
-                      }
-                  )
-              }
-          }
-
-          @Composable
-          fun FilterGuideScreen(onBack: () -> Unit) {
-              val ctx = LocalContext.current
-              val scope = rememberCoroutineScope()
-              var status by remember { mutableStateOf("") }
-              var busy by remember { mutableStateOf(false) }
-              Column(Modifier.fillMaxSize()) {
-                  Header {
-                      TextButton(onClick = onBack) { Text("←", color = Color.White, fontSize = 20.sp) }
-                      Text("Filter guide", color = Color.White, fontSize = 18.sp, modifier = Modifier.weight(1f))
-                  }
-                  Body {
-                      Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(12.dp)) {
-                          Text(FILTER_GUIDE, color = Color.White, fontSize = 13.sp)
-                          Spacer(Modifier.height(14.dp))
-                          Text("LISTS", color = Soft, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                          if (status.isNotBlank()) {
-                              Text(status, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(vertical = 4.dp))
-                          }
-                          for (l in FILTER_LINKS) {
-                              Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                                  Text(l.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                  Text(l.note, color = Soft, fontSize = 12.sp)
-                                  Text(l.url, color = Color(0xFFBBBBBB), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                                  Row {
-                                      TextButton(onClick = {
-                                          copyText(ctx, l.url)
-                                          toast(ctx, "Link copied")
-                                      }) { Text("Copy", color = Color.White, fontSize = 13.sp) }
-                                      TextButton(onClick = {
-                                          if (!busy) {
-                                              busy = true
-                                              status = "Downloading " + l.name + "…"
-                                              scope.launch {
-                                                  val e = withContext(Dispatchers.IO) { Filters.addFromUrl(l.url, l.name) }
-                                                  busy = false
-                                                  status = if (e.isEmpty()) l.name + " added. Reload the page." else e
-                                              }
-                                          }
-                                      }) { Text("Add", color = Color.White, fontSize = 13.sp) }
-                                  }
-                                  Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color(0xFF333333)))
-                              }
-                          }
-                      }
-                  }
               }
           }
 
