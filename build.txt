@@ -143,6 +143,9 @@ jobs:
               <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <queries>
                   <package android:name="idm.internet.download.manager.plus" />
@@ -186,7 +189,11 @@ jobs:
               <service
                   android:name=".DownloadService"
                   android:exported="false"
-                  android:foregroundServiceType="dataSync" />
+                  android:foregroundServiceType="dataSync|specialUse">
+                  <property
+                      android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                      android:value="Long file downloads that keep running with the screen off" />
+              </service>
               </application>
           </manifest>
           EOF
@@ -2734,6 +2741,10 @@ jobs:
           import android.content.pm.PackageManager
           import android.content.pm.ServiceInfo
           import android.net.Uri
+          import android.os.PowerManager
+          import android.net.wifi.WifiManager
+          import android.os.Handler
+          import android.os.Looper
           import android.os.Build
           import android.os.Environment
           import android.os.Handler
@@ -3270,6 +3281,13 @@ jobs:
                   }
                   notifyProgress(true)
                   pump()
+              }
+
+              // After the system restarted the service: retry what was cut off (partial files resume).
+              fun recoverInterrupted() {
+                  for (d in ArrayList(items)) {
+                      if (d.state == DL_FAILED && d.error == "Interrupted") retry(d)
+                  }
               }
 
               fun pauseAll() {
@@ -4202,9 +4220,11 @@ jobs:
                   if (list.isEmpty()) return
                   val live = list.filter { !it.paused && !it.cancel }
                   if (live.isEmpty()) {
+                      DlLocks.free()
                       DlNotif.update(Gecko.appCtx, "Paused", -1, true)
                       return
                   }
+                  DlLocks.hold(Gecko.appCtx)
                   val first = live[0]
                   val pct = if (first.total > 0L) (first.done * 100L / first.total).toInt() else -1
                   val text = if (live.size == 1) first.name else live.size.toString() + " downloads"
@@ -4215,12 +4235,14 @@ jobs:
                   try {
                       val c = Gecko.appCtx
                       c.startForegroundService(Intent(c, DownloadService::class.java))
+                      DlLocks.hold(c)
                   } catch (e: Exception) {
                       Log.e("GreyScript", "download service start failed", e)
                   }
               }
 
               private fun stopService() {
+                  DlLocks.free()
                   try {
                       val c = Gecko.appCtx
                       c.stopService(Intent(c, DownloadService::class.java))
@@ -4280,18 +4302,96 @@ jobs:
               }
           }
 
+          // Held only while a download is actually running; released when idle or everything is paused.
+          object DlLocks {
+              private var wl: PowerManager.WakeLock? = null
+              private var wf: WifiManager.WifiLock? = null
+
+              @Synchronized
+              fun hold(c: Context) {
+                  try {
+                      if (wl == null) {
+                          val pm = c.applicationContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+                          val l = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GreyGecko:downloads")
+                          l.setReferenceCounted(false)
+                          wl = l
+                      }
+                      val l = wl
+                      if (l != null && !l.isHeld) l.acquire(24L * 60L * 60L * 1000L)
+                  } catch (e: Exception) {
+                      Log.e("GreyScript", "wake lock failed", e)
+                  }
+                  try {
+                      if (wf == null) {
+                          val wm = c.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                          val l = wm.createWifiLock(WifiManager.WIFI_MODE_FULL, "GreyGecko:downloads")
+                          l.setReferenceCounted(false)
+                          wf = l
+                      }
+                      val l = wf
+                      if (l != null && !l.isHeld) l.acquire()
+                  } catch (e: Exception) {
+                      Log.e("GreyScript", "wifi lock failed", e)
+                  }
+              }
+
+              @Synchronized
+              fun free() {
+                  try {
+                      val l = wl
+                      if (l != null && l.isHeld) l.release()
+                  } catch (e: Exception) {
+                  }
+                  try {
+                      val l = wf
+                      if (l != null && l.isHeld) l.release()
+                  } catch (e: Exception) {
+                  }
+              }
+          }
+
           class DownloadService : Service() {
               override fun onBind(intent: Intent?): IBinder? = null
 
+              private fun stopIfIdle() {
+                  if (!Downloads.hasActive()) {
+                      DlLocks.free()
+                      stopForeground(true)
+                      stopSelf()
+                      try {
+                          (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(DlNotif.ID)
+                      } catch (e: Exception) {
+                      }
+                  }
+              }
+
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  Gecko.appCtx = applicationContext
                   DlNotif.ensureChannel(this)
                   val act = intent?.action
+                  val restarted = intent == null
                   if (act == null) {
                       val n = DlNotif.build(this, "Downloading…", -1)
-                      if (Build.VERSION.SDK_INT >= 29) {
-                          startForeground(DlNotif.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-                      } else {
-                          startForeground(DlNotif.ID, n)
+                      try {
+                          if (Build.VERSION.SDK_INT >= 34) {
+                              startForeground(DlNotif.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                          } else if (Build.VERSION.SDK_INT >= 29) {
+                              startForeground(DlNotif.ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                          } else {
+                              startForeground(DlNotif.ID, n)
+                          }
+                      } catch (e: Exception) {
+                          Log.e("GreyScript", "foreground start failed", e)
+                          stopSelf()
+                          return START_NOT_STICKY
+                      }
+                      DlLocks.hold(this)
+                      if (restarted) {
+                          // The system restarted us after killing the app: bring back the interrupted downloads.
+                          Downloads.load()
+                          Downloads.recoverInterrupted()
+                          Handler(Looper.getMainLooper()).postDelayed({ stopIfIdle() }, 15000L)
+                          return START_STICKY
                       }
                   } else {
                       when (act) {
@@ -4300,15 +4400,13 @@ jobs:
                           DlNotif.ACT_STOP -> Downloads.stopAll()
                       }
                   }
-                  if (!Downloads.hasActive()) {
-                      stopForeground(true)
-                      stopSelf()
-                      try {
-                          (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(DlNotif.ID)
-                      } catch (e: Exception) {
-                      }
-                  }
-                  return START_NOT_STICKY
+                  stopIfIdle()
+                  return START_STICKY
+              }
+
+              override fun onDestroy() {
+                  DlLocks.free()
+                  super.onDestroy()
               }
           }
           EOF
