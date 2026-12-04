@@ -5522,7 +5522,7 @@ jobs:
           import androidx.compose.ui.unit.dp
           import androidx.compose.ui.unit.sp
 
-          class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false, val closing: Boolean = false, val thumb: ImageBitmap? = null, val badge: String = "", val progress: Float = -1f, val bg: Color? = null, val barColor: Color = Color(0xFF4CAF50), val subColor: Color? = null)
+          class DrawnRow(val title: String, val sub: String, val iconKey: String, val active: Boolean = false, val closing: Boolean = false, val thumb: ImageBitmap? = null, val ext: String = "", val c1: String = "", val c2: String = "", val c3: String = "", val msg: String? = null, val bad: Boolean = false, val frac: Float = -1f, val indet: Boolean = false, val tint: Color? = null, val fill: Color? = null, val glyph: String = "")
 
           private fun DrawScope.drawActionPill(closing: Boolean, right: Float, top: Float, h: Float, m: TextMeasurer) {
               if (closing) {
@@ -5556,7 +5556,7 @@ jobs:
               card: Boolean = false,
               scrollMem: MutableMap<String, Float>? = null,
               memKey: String = "",
-              showSub: Boolean = false
+              dl: Boolean = false
           ) {
               val density = LocalDensity.current
               val measurer = rememberTextMeasurer(cacheSize = 256)
@@ -5641,6 +5641,82 @@ jobs:
                       val r = list[i]
                       val top = i * rowPx - sy
                       val on = i == pressed
+                      if (dl) {
+                          val w = size.width
+                          val typeW = w * 0.1f
+                          val actW = 56.dp.toPx()
+                          val fg = if (on) Color.Black else Color.White
+                          val dim = if (on) Color(0xFF2A2A2A) else Soft
+                          val badC = if (on) Color(0xFF8B1A1A) else Danger
+                          if (on) {
+                              drawRect(Color.White, Offset(0f, top), Size(w, rowPx))
+                          } else {
+                              val tn = r.tint
+                              if (tn != null) drawRect(tn, Offset(0f, top), Size(w, rowPx))
+                              val fl = r.fill
+                              if (fl != null && r.frac > 0.001f) drawRect(fl, Offset(0f, top), Size(w * r.frac.coerceIn(0f, 1f), rowPx))
+                          }
+                          drawRect(if (on) Color(0x0F000000) else Color(0x14FFFFFF), Offset(0f, top), Size(typeW, rowPx))
+                          val ex = measurer.measure(
+                              text = r.ext,
+                              style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold),
+                              softWrap = false,
+                              maxLines = 1
+                          )
+                          drawText(textLayoutResult = ex, color = fg, topLeft = Offset((typeW - ex.size.width) / 2f, top + (rowPx - ex.size.height) / 2f))
+                          val infoX = typeW + 14.dp.toPx()
+                          val infoW = (w - typeW - actW - 14.dp.toPx() - 8.dp.toPx()).coerceAtLeast(10f)
+                          val nl = measurer.measure(
+                              text = r.title,
+                              style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                              overflow = TextOverflow.Ellipsis,
+                              softWrap = true,
+                              maxLines = 3,
+                              constraints = Constraints(maxWidth = infoW.toInt().coerceAtLeast(1))
+                          )
+                          val small = TextStyle(fontSize = 11.sp)
+                          val gap = 6.dp.toPx()
+                          val msgText = r.msg
+                          val lineH: Float
+                          if (msgText != null) {
+                              val tot = infoW - gap
+                              val c1w = tot / 3.2f
+                              val mw = tot * 2.2f / 3.2f
+                              val l1 = measurer.measure(text = r.c1, style = small, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = c1w.toInt().coerceAtLeast(1)))
+                              val lm = measurer.measure(text = msgText, style = small, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = mw.toInt().coerceAtLeast(1)))
+                              lineH = maxOf(l1.size.height, lm.size.height).toFloat()
+                              val y0 = top + (rowPx - (nl.size.height + gap + lineH)) / 2f
+                              drawText(textLayoutResult = nl, color = fg, topLeft = Offset(infoX, y0))
+                              drawText(textLayoutResult = l1, color = dim, topLeft = Offset(infoX, y0 + nl.size.height + gap))
+                              drawText(textLayoutResult = lm, color = if (r.bad) badC else dim, topLeft = Offset(infoX + c1w + gap, y0 + nl.size.height + gap))
+                          } else {
+                              val unit = infoW / 3.2f
+                              val l1 = measurer.measure(text = r.c1, style = small, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = unit.toInt().coerceAtLeast(1)))
+                              val l2 = measurer.measure(text = r.c2, style = small, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = (unit * 1.2f).toInt().coerceAtLeast(1)))
+                              val l3 = measurer.measure(text = r.c3, style = small, overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1, constraints = Constraints(maxWidth = unit.toInt().coerceAtLeast(1)))
+                              lineH = maxOf(l1.size.height, l2.size.height, l3.size.height).toFloat()
+                              val y0 = top + (rowPx - (nl.size.height + gap + lineH)) / 2f
+                              val yl = y0 + nl.size.height + gap
+                              drawText(textLayoutResult = nl, color = fg, topLeft = Offset(infoX, y0))
+                              drawText(textLayoutResult = l1, color = dim, topLeft = Offset(infoX, yl))
+                              drawText(textLayoutResult = l2, color = dim, topLeft = Offset(infoX + unit + (unit * 1.2f - l2.size.width) / 2f, yl))
+                              drawText(textLayoutResult = l3, color = dim, topLeft = Offset(infoX + infoW - l3.size.width, yl))
+                          }
+                          val acx = w - actW / 2f
+                          val acy = top + rowPx / 2f
+                          if (r.glyph == "pause") {
+                              val bw = 4.dp.toPx()
+                              val bh = 14.dp.toPx()
+                              drawRoundRect(fg, Offset(acx - bw - 2.dp.toPx(), acy - bh / 2f), Size(bw, bh), CornerRadius(1.dp.toPx()))
+                              drawRoundRect(fg, Offset(acx + 2.dp.toPx(), acy - bh / 2f), Size(bw, bh), CornerRadius(1.dp.toPx()))
+                          } else {
+                              val gl = measurer.measure(if (r.glyph == "play") "▶" else "⋮", TextStyle(fontSize = if (r.glyph == "play") 15.sp else 20.sp))
+                              drawText(textLayoutResult = gl, color = fg, topLeft = Offset(acx - gl.size.width / 2f, acy - gl.size.height / 2f))
+                          }
+                          if (r.indet && !on) drawRect(Color(0x66FFFFFF), Offset(0f, top + rowPx - 2.dp.toPx()), Size(w, 2.dp.toPx()))
+                          drawRect(Color(0x1FFFFFFF), Offset(0f, top + rowPx - line), Size(w, line))
+                          continue
+                      }
                       if (card) {
                           val cardPad = 6.dp.toPx()
                           val cx = 4.dp.toPx()
@@ -5648,8 +5724,7 @@ jobs:
                           val ch = rowPx - 2f * cardPad
                           val cy = top + cardPad
                           val cr = CornerRadius(12.dp.toPx())
-                          val rb = r.bg
-                          drawRoundRect(if (on) Color.White else (rb ?: (if (r.closing) Color(0xFF4A2A2A) else Bar)), Offset(cx, cy), Size(cw, ch), cr)
+                          drawRoundRect(if (on) Color.White else if (r.closing) Color(0xFF4A2A2A) else Bar, Offset(cx, cy), Size(cw, ch), cr)
                           if (r.active && !on) drawRoundRect(TmGreen, Offset(cx, cy), Size(cw, ch), cr, style = Stroke(2.dp.toPx()))
                           val th = 84.dp.toPx()
                           val tx = cx + 8.dp.toPx()
@@ -5671,42 +5746,19 @@ jobs:
                                   val fs = 44.dp.toPx()
                                   val fo = (th - fs) / 2f
                                   drawImage(ib, dstOffset = IntOffset((tx + fo).toInt(), (ty + fo).toInt()), dstSize = IntSize(fs.toInt(), fs.toInt()))
-                              } else if (r.badge.isNotEmpty()) {
-                                  val bl = measurer.measure(r.badge, TextStyle(color = Soft, fontSize = 14.sp, fontWeight = FontWeight.Bold))
-                                  drawText(textLayoutResult = bl, topLeft = Offset(tx + (th - bl.size.width) / 2f, ty + (th - bl.size.height) / 2f))
                               }
                           }
                           val tStart = tx + th + 12.dp.toPx()
-                          val barH = if (r.progress >= 0f) 4.dp.toPx() else 0f
                           val tW = (size.width - tStart - 12.dp.toPx() - (if (onAction != null) 56.dp.toPx() else 0f)).coerceAtLeast(10f)
-                          val tWi = tW.toInt().coerceAtLeast(1)
                           val tlc = measurer.measure(
                               text = r.title,
                               style = titleStyle,
                               overflow = TextOverflow.Ellipsis,
                               softWrap = true,
-                              maxLines = if (showSub) 2 else 3,
-                              constraints = Constraints(maxWidth = tWi)
+                              maxLines = 3,
+                              constraints = Constraints(maxWidth = tW.toInt().coerceAtLeast(1))
                           )
-                          val subL = if (showSub && r.sub.isNotEmpty()) measurer.measure(
-                              text = r.sub,
-                              style = subStyle,
-                              overflow = TextOverflow.Ellipsis,
-                              softWrap = false,
-                              maxLines = 1,
-                              constraints = Constraints(maxWidth = tWi)
-                          ) else null
-                          val blockH = tlc.size.height + (if (subL != null) 4.dp.toPx() + subL.size.height else 0f)
-                          val areaH = ch - (if (barH > 0f) barH + 8.dp.toPx() else 0f)
-                          val blockTop = cy + (areaH - blockH) / 2f
-                          drawText(textLayoutResult = tlc, color = if (on) Color.Black else Color.White, topLeft = Offset(tStart, blockTop))
-                          if (subL != null) drawText(textLayoutResult = subL, color = if (on) Color(0xFF555555) else (r.subColor ?: Soft), topLeft = Offset(tStart, blockTop + tlc.size.height + 4.dp.toPx()))
-                          if (barH > 0f) {
-                              val by = cy + ch - barH - 6.dp.toPx()
-                              drawRoundRect(if (on) Color(0xFF888888) else Field, Offset(tStart, by), Size(tW, barH), CornerRadius(barH / 2f))
-                              val fw = tW * r.progress.coerceIn(0f, 1f)
-                              if (fw > 0f) drawRoundRect(if (on) Color.Black else r.barColor, Offset(tStart, by), Size(fw, barH), CornerRadius(barH / 2f))
-                          }
+                          drawText(textLayoutResult = tlc, color = if (on) Color.Black else Color.White, topLeft = Offset(tStart, cy + (ch - tlc.size.height) / 2f))
                           if (onAction != null) drawActionPill(r.closing, size.width, cy, ch, measurer)
                           continue
                       }
@@ -12039,31 +12091,48 @@ jobs:
               }
           }
 
-          fun dlBadge(d: DlItem): String {
-              val ext = d.name.substringAfterLast('.', "")
-              return if (ext.isBlank() || ext.length > 4) "FILE" else ext.uppercase()
-          }
-
-          fun dlRowOf(d: DlItem, i: Int): DrawnRow {
-              val surf = if (i % 2 == 0) Color(0xFF1E1E1E) else Color(0xFF252525)
-              val badge = dlBadge(d)
-              return when (d.state) {
-                  DL_RUNNING -> DrawnRow(d.name, dlStatus(d), "", badge = badge, progress = dlPct(d), bg = surf, barColor = Color(0xFF4CAF50))
-                  DL_QUEUED -> DrawnRow(d.name, "In queue", "", badge = badge, progress = 0f, bg = surf, barColor = Color(0xFFFFB74D))
-                  DL_PAUSED -> DrawnRow(d.name, "Paused · " + dlProgressText(d), "", badge = badge, progress = dlPct(d), bg = surf, barColor = Color(0xFFBBBBBB))
-                  DL_DONE -> DrawnRow(d.name, dlStatus(d), "", badge = badge, bg = surf)
-                  DL_FAILED -> DrawnRow(d.name, "Error · tap to retry", "", badge = badge, bg = Color(0xFF2A1818), subColor = Color(0xFFFF6B6B))
-                  else -> DrawnRow(d.name, "Stopped · tap to retry", "", badge = badge, bg = surf)
+          object DlCache {
+              val sizes = HashMap<String, Long>()
+              val fmt = java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault())
+              fun size(d: DlItem): Long {
+                  if (d.state != DL_DONE || d.path.isBlank()) return 0L
+                  return sizes.getOrPut(d.id + "|" + d.path) { try { java.io.File(d.path).length() } catch (e: Exception) { 0L } }
               }
           }
 
-          fun dlTap(ctx: Context, d: DlItem) {
-              when (d.state) {
-                  DL_DONE -> openDownload(ctx, d)
-                  DL_RUNNING, DL_QUEUED -> Downloads.pause(d)
-                  DL_PAUSED -> Downloads.resume(d)
-                  else -> Downloads.retry(d)
+          fun dlRowOf(d: DlItem): DrawnRow {
+              val st = d.state
+              val running = st == DL_RUNNING
+              val paused = st == DL_PAUSED
+              val queued = st == DL_QUEUED
+              val done = st == DL_DONE
+              val failed = st == DL_FAILED
+              val doneSize = DlCache.size(d)
+              val c1 = if (done) (if (doneSize > 0L) fmtSize(doneSize) else fmtSize(d.done)) else if (queued) "—" else dlPctText(d)
+              val c2 = when (st) {
+                  DL_QUEUED -> "Queued"
+                  DL_RUNNING -> if (d.speed > 0L) fmtSpeed(d.speed) else if (d.done > 0L) "Downloading" else "Connecting…"
+                  DL_PAUSED -> "Paused"
+                  DL_DONE -> "Finished"
+                  DL_FAILED -> "Failed"
+                  else -> "Canceled"
               }
+              val c3 = if (running) dlEta(d) else if (done) DlCache.fmt.format(java.util.Date(d.time)) else "—"
+              val msg: String? = when {
+                  failed -> if (d.error.isBlank()) "Failed" else "Failed: " + d.error
+                  (running || done) && d.note.isNotBlank() -> d.note
+                  queued -> "Waiting to start"
+                  else -> null
+              }
+              return DrawnRow(
+                  d.name.ifBlank { hostOf(d.url).ifBlank { d.url } }, "", "",
+                  ext = dlExt(d), c1 = c1, c2 = c2, c3 = c3, msg = msg, bad = failed,
+                  frac = if (running || paused) dlPct(d) else -1f,
+                  indet = running && d.total <= 0L,
+                  tint = if (done) Color(0x26FFFFFF) else null,
+                  fill = if (paused) Color(0x2EFFFFFF) else if (running) Color(0x40FFFFFF) else null,
+                  glyph = if (running || queued) "pause" else if (paused) "play" else "more"
+              )
           }
 
           @Composable
@@ -12079,7 +12148,7 @@ jobs:
                       toast(ctx, if (e.isEmpty()) "Folder set" else e)
                   }
               }
-              Column(Modifier.fillMaxSize().background(Color(0xFF121212))) {
+              Column(Modifier.fillMaxSize()) {
                   Header {
                       TextButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(26.dp)) }
                       Text("Downloads", color = Color.White, fontSize = 17.sp, maxLines = 1, modifier = Modifier.weight(1f))
@@ -12146,13 +12215,25 @@ jobs:
                           EmptyNote("No downloads yet. Use Save in the video list, Download in the long-press menu, or open a downloadable file.")
                       }
                       DrawnList(
-                          rows = Downloads.items.mapIndexed { i, d -> dlRowOf(d, i) },
+                          rows = Downloads.items.map { dlRowOf(it) },
                           modifier = Modifier.weight(1f).fillMaxWidth(),
-                          rowDp = 112,
-                          card = true,
-                          showSub = true,
-                          onClick = { i -> dlTap(ctx, Downloads.items[i]) },
-                          onLongClick = { i -> dlTarget = Downloads.items[i] }
+                          rowDp = 84,
+                          dl = true,
+                          onClick = { i ->
+                              val d = Downloads.items.getOrNull(i)
+                              if (d != null && d.state == DL_DONE) openDownload(ctx, d)
+                          },
+                          onLongClick = { i -> dlTarget = Downloads.items.getOrNull(i) },
+                          onAction = { i ->
+                              val d = Downloads.items.getOrNull(i)
+                              if (d != null) {
+                                  when (d.state) {
+                                      DL_RUNNING, DL_QUEUED -> Downloads.pause(d)
+                                      DL_PAUSED -> Downloads.resume(d)
+                                      else -> dlTarget = d
+                                  }
+                              }
+                          }
                       )
                   }
               }
@@ -12172,21 +12253,28 @@ jobs:
               }
               val dt = dlTarget
               if (dt != null) {
+                  val dst = dt.state
+                  val dactive = dst == DL_RUNNING || dst == DL_QUEUED || dst == DL_PAUSED
                   AlertDialog(
                       onDismissRequest = { dlTarget = null },
                       containerColor = Bar,
                       title = { Text(dt.name, color = Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                       text = {
                           Column {
-                              if (dt.state == DL_FAILED) {
-                                  Text("Reason: " + dt.error.ifBlank { "unknown" }, color = Soft, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                              if (dst == DL_RUNNING || dst == DL_QUEUED) MenuRow("Pause") { dlTarget = null; Downloads.pause(dt) }
+                              if (dst == DL_PAUSED) MenuRow("Resume") { dlTarget = null; Downloads.resume(dt) }
+                              if (dactive) MenuRow("Stop") { dlTarget = null; Downloads.cancel(dt) }
+                              if (dst == DL_FAILED && dt.error == DL_ERR_DIFF) {
+                                  MenuRow("Pursue") { dlTarget = null; Downloads.pursue(dt) }
+                              } else if (dst == DL_FAILED || dst == DL_CANCELED) {
+                                  MenuRow("Retry") { dlTarget = null; Downloads.retry(dt) }
                               }
-                              if (dt.state == DL_DONE) MenuRow("Open") { dlTarget = null; openDownload(ctx, dt) }
-                              if (dt.state == DL_FAILED || dt.state == DL_CANCELED) MenuRow("Retry") { dlTarget = null; Downloads.retry(dt) }
-                              if (dt.state == DL_RUNNING || dt.state == DL_QUEUED) MenuRow("Pause") { dlTarget = null; Downloads.pause(dt) }
-                              if (dt.state == DL_PAUSED) MenuRow("Resume") { dlTarget = null; Downloads.resume(dt) }
-                              MenuRow("Delete file") { dlTarget = null; fileTarget = dt }
-                              MenuRow("Remove from list") { dlTarget = null; Downloads.remove(dt) }
+                              if (dst == DL_PAUSED || dst == DL_CANCELED || dst == DL_FAILED) {
+                                  MenuRow("Delete file") { dlTarget = null; fileTarget = dt }
+                              } else {
+                                  MenuRow("Delete from list") { dlTarget = null; Downloads.remove(dt) }
+                              }
+                              if (dst == DL_DONE && dt.path.isNotBlank()) MenuRow("Delete file") { dlTarget = null; fileTarget = dt }
                           }
                       },
                       confirmButton = {},
