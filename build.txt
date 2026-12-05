@@ -2617,7 +2617,7 @@ jobs:
               }
 
               // Force get resolution: reads a little of each link without a resolution (uses data).
-              fun setForceRes(v: Boolean) {
+              fun saveForceRes(v: Boolean) {
                   forceRes = v
                   Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE)
                       .edit().putBoolean("forceres", v).apply()
@@ -9751,14 +9751,14 @@ jobs:
                                               enabled = grabberOn,
                                               onCheckedChange = { v ->
                                                   forceRes = v
-                                                  Videos.setForceRes(v)
+                                                  Videos.saveForceRes(v)
                                               },
                                               colors = switchColors()
                                           )
                                       },
                                       onClick = {
                                           forceRes = !forceRes
-                                          Videos.setForceRes(forceRes)
+                                          Videos.saveForceRes(forceRes)
                                       }
                                   )
 
