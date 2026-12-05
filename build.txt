@@ -2407,6 +2407,9 @@ jobs:
           import android.os.Handler
           import android.os.Looper
           import android.util.Log
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.setValue
 
           const val DEFAULT_UA = "Mozilla/5.0 (Android 14; Mobile; rv:130.0) Gecko/130.0 Firefox/130.0"
 
@@ -2419,7 +2422,10 @@ jobs:
               val rank: Long = 0L,
               val audio: String = "",
               val rep: String = ""
-              )
+              ) {
+              var res by mutableStateOf("")
+              var resState by mutableStateOf(0)
+          }
 
           fun fmtSize(b: Long): String = when {
               b >= 1073741824L -> String.format("%.1f GB", b / 1073741824.0)
@@ -4597,6 +4603,196 @@ jobs:
                   out.add(VideoItem(mpdUrl, "Audio · " + mbps(audio.bw), "DASH", "DASH audio only", headers, -1L, "", audio.id))
               }
               return out
+          }
+          EOF
+
+          cat > app/src/main/java/com/grey/gecko/ResProbe.kt <<'EOF'
+          package com.grey.gecko
+
+          import android.media.MediaExtractor
+          import android.media.MediaFormat
+          import android.os.Handler
+          import android.os.Looper
+          import android.util.Log
+          import java.io.ByteArrayOutputStream
+          import java.io.File
+          import java.util.concurrent.Callable
+          import java.util.concurrent.Executors
+          import java.util.concurrent.TimeUnit
+          import java.util.concurrent.TimeoutException
+
+          // Finds the resolution of grabbed videos that came without one.
+          // Order: clues in the text, the container header (direct files), the first piece of an HLS stream.
+          object ResProbe {
+              private val cache = HashMap<String, String>()
+              private val pool = Executors.newFixedThreadPool(2)
+              private val worker = Executors.newCachedThreadPool()
+              private val main = Handler(Looper.getMainLooper())
+              private val pRx = Regex("(?<![0-9A-Za-z])(2160|1440|1080|720|576|480|360|240|144)[pP](?![0-9A-Za-z])")
+              private val dimRx = Regex("(?<![0-9])([0-9]{3,5})[xX]([0-9]{3,5})(?![0-9])")
+              private val labelRx = Regex("^[0-9]{3,4}p$")
+
+              fun needs(v: VideoItem): Boolean {
+                  if (v.kind == "AUDIO" || v.kind == "DASH") return false
+                  if (v.label.startsWith("Audio")) return false
+                  if (labelRx.matches(v.label)) return false
+                  if (dimRx.containsMatchIn(v.sub)) return false
+                  return true
+              }
+
+              fun request(v: VideoItem) {
+                  if (v.resState != 0 || !needs(v)) return
+                  val key = v.url + "|" + v.rep
+                  val hit = synchronized(cache) { cache[key] }
+                  if (hit != null) {
+                      v.res = hit
+                      v.resState = 2
+                      return
+                  }
+                  v.resState = 1
+                  pool.execute {
+                      var r = ""
+                      try {
+                          val f = worker.submit(Callable<String> { probe(v) })
+                          r = try {
+                              f.get(25, TimeUnit.SECONDS)
+                          } catch (e: TimeoutException) {
+                              f.cancel(true)
+                              ""
+                          }
+                      } catch (e: Throwable) {
+                          Log.d("GreyScript", "resolution probe failed: " + v.url + " " + e)
+                      }
+                      synchronized(cache) { cache[key] = r }
+                      main.post {
+                          v.res = r
+                          v.resState = 2
+                      }
+                  }
+              }
+
+              private fun fmt(w: Int, h: Int): String = w.toString() + "x" + h + " · " + minOf(w, h) + "p"
+
+              private fun probe(v: VideoItem): String {
+                  val clue = fromText(v.url + " " + v.label + " " + v.rep)
+                  if (clue.isNotEmpty()) return clue
+                  return if (v.kind == "HLS") probeHls(v) else probeFile(v)
+              }
+
+              private fun fromText(s0: String): String {
+                  val s = try { java.net.URLDecoder.decode(s0, "UTF-8") } catch (e: Exception) { s0 }
+                  val d = dimRx.find(s)
+                  if (d != null) {
+                      val w = d.groupValues[1].toInt()
+                      val h = d.groupValues[2].toInt()
+                      if (w in 160..8192 && h in 100..8192) return fmt(w, h)
+                  }
+                  val p = pRx.find(s)
+                  if (p != null) return p.groupValues[1] + "p"
+                  return ""
+              }
+
+              private fun fromExtractor(ex: MediaExtractor): String {
+                  for (i in 0 until ex.trackCount) {
+                      val f = ex.getTrackFormat(i)
+                      val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                      if (!mime.startsWith("video/")) continue
+                      if (!f.containsKey(MediaFormat.KEY_WIDTH) || !f.containsKey(MediaFormat.KEY_HEIGHT)) continue
+                      val w = f.getInteger(MediaFormat.KEY_WIDTH)
+                      val h = f.getInteger(MediaFormat.KEY_HEIGHT)
+                      if (w > 0 && h > 0) return fmt(w, h)
+                  }
+                  return ""
+              }
+
+              private fun probeFile(v: VideoItem): String {
+                  val ex = MediaExtractor()
+                  try {
+                      ex.setDataSource(v.url, v.headers)
+                      return fromExtractor(ex)
+                  } finally {
+                      try { ex.release() } catch (e: Exception) { }
+                  }
+              }
+
+              private fun probeHls(v: VideoItem): String {
+                  val text = fetchText(v.url, v.headers)
+                  val lines = text.lines().map { it.trim() }
+                  if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
+                      var best = ""
+                      var bh = 0
+                      for (ln in lines) {
+                          if (!ln.startsWith("#EXT-X-STREAM-INF")) continue
+                          val r = hlsAttrs(ln.substringAfter(':'))["RESOLUTION"] ?: continue
+                          val w = r.substringBefore('x', "").toIntOrNull() ?: 0
+                          val h = r.substringAfter('x', "").toIntOrNull() ?: 0
+                          if (h > bh) {
+                              bh = h
+                              best = fmt(w, h)
+                          }
+                      }
+                      return best
+                  }
+                  for (ln in lines) {
+                      if (!ln.startsWith("#EXT-X-KEY:")) continue
+                      val m = hlsAttrs(ln.substringAfter(':'))["METHOD"]
+                      if (m != null && m != "NONE") return ""
+                  }
+                  var init = ""
+                  for (ln in lines) {
+                      if (ln.startsWith("#EXT-X-MAP:")) {
+                          init = hlsAttrs(ln.substringAfter(':'))["URI"] ?: ""
+                          break
+                      }
+                  }
+                  val seg = lines.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return ""
+                  val tmp = File(Gecko.appCtx.cacheDir, "res_" + System.nanoTime() + ".bin")
+                  try {
+                      val out = ByteArrayOutputStream()
+                      if (init.isNotBlank()) out.write(head(resolveUrl(v.url, init), v.headers, 1048576))
+                      out.write(head(resolveUrl(v.url, seg), v.headers, 2097152))
+                      tmp.writeBytes(out.toByteArray())
+                      val ex = MediaExtractor()
+                      try {
+                          ex.setDataSource(tmp.absolutePath)
+                          return fromExtractor(ex)
+                      } finally {
+                          try { ex.release() } catch (e: Exception) { }
+                      }
+                  } finally {
+                      tmp.delete()
+                  }
+              }
+
+              // First bytes of a URL (a range request; servers that ignore the range are cut off at max).
+              private fun head(url: String, h: Map<String, String>, max: Int): ByteArray {
+                  val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                  c.connectTimeout = 12000
+                  c.readTimeout = 15000
+                  c.instanceFollowRedirects = true
+                  c.setRequestProperty("User-Agent", h["User-Agent"] ?: DEFAULT_UA)
+                  for (k in listOf("Referer", "Cookie", "Origin")) {
+                      val x = h[k]
+                      if (!x.isNullOrBlank()) c.setRequestProperty(k, x)
+                  }
+                  c.setRequestProperty("Range", "bytes=0-" + (max - 1))
+                  try {
+                      val code = c.responseCode
+                      if (code !in 200..299) throw Exception("HTTP " + code)
+                      val buf = ByteArray(16384)
+                      val out = ByteArrayOutputStream()
+                      c.inputStream.use { ins ->
+                          while (out.size() < max) {
+                              val n = ins.read(buf, 0, minOf(buf.size, max - out.size()))
+                              if (n < 0) break
+                              out.write(buf, 0, n)
+                          }
+                      }
+                      return out.toByteArray()
+                  } finally {
+                      c.disconnect()
+                  }
+              }
           }
           EOF
 
@@ -9900,9 +10096,11 @@ jobs:
               onPreview: (VideoItem) -> Unit
           ) {
               val isVideo = v.kind != "AUDIO" && !v.label.startsWith("Audio")
+              LaunchedEffect(v) { if (isVideo) ResProbe.request(v) }
               Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                   Text(v.label, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                  Text(v.sub, color = Soft, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                  val resInfo = if (v.resState == 1) "checking resolution…" else v.res
+                  Text((if (resInfo.isNotEmpty()) resInfo + " · " else "") + v.sub, color = Soft, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                   Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                       if (isVideo) {
                           TextButton(
