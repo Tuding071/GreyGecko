@@ -4898,6 +4898,8 @@ jobs:
           import androidx.compose.foundation.gestures.waitForUpOrCancellation
           import androidx.compose.foundation.layout.Box
           import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.fillMaxWidth
+          import androidx.compose.foundation.layout.height
           import androidx.compose.foundation.layout.padding
           import androidx.compose.foundation.layout.size
           import androidx.compose.foundation.shape.CircleShape
@@ -4914,6 +4916,7 @@ jobs:
           import androidx.compose.runtime.mutableStateMapOf
           import androidx.compose.runtime.mutableStateOf
           import androidx.compose.runtime.remember
+          import androidx.compose.runtime.rememberUpdatedState
           import androidx.compose.runtime.setValue
           import androidx.compose.ui.Alignment
           import androidx.compose.ui.Modifier
@@ -4982,9 +4985,6 @@ jobs:
               }
           }
 
-          private const val HOLD_MS = 2000L
-          private const val REPEAT_MS = 500L
-
           @Composable
           fun MediaControls(tab: BrowserTab, modifier: Modifier = Modifier) {
               LaunchedEffect(Unit) { MediaCtl.load() }
@@ -4996,9 +4996,12 @@ jobs:
               val dens = LocalDensity.current.density
               val shape = RoundedCornerShape(26.dp)
               var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+              val wide = MediaCtl.open
               Row(
                   modifier
-                      .padding(start = 6.dp, bottom = MediaCtl.yBottomDp.dp)
+                      // Open: stretches to the right but stops short of the grabber tab on the right edge.
+                      .padding(start = 6.dp, end = if (wide) 52.dp else 0.dp, bottom = MediaCtl.yBottomDp.dp)
+                      .then(if (wide) Modifier.fillMaxWidth() else Modifier)
                       .clip(shape)
                       .background(Color(0xF01E1E1E))
                       .border(0.5.dp, Color(0xFF555555), shape)
@@ -5044,121 +5047,53 @@ jobs:
                           modifier = Modifier.size(26.dp)
                       )
                   }
-                  if (MediaCtl.open) {
-                      SeekBtn("-10", -10.0, ext)
-                      SeekBtn("-3", -3.0, ext)
-                      SpeedBtn(rate, ext)
-                      PlayBtn(paused, ext)
-                      SeekBtn("+3", 3.0, ext)
-                      SeekBtn("+10", 10.0, ext)
+                  if (wide) {
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.seek(ext, -10.0) }) { p -> BtnText("-10", p) }
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.seek(ext, -3.0) }) { p -> BtnText("-3", p) }
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.setRate(ext, if (rate >= 1.5f) 1.0 else 2.0) }) { p ->
+                          BtnText(if (rate == rate.toInt().toFloat()) rate.toInt().toString() + "x" else rate.toString() + "x", p)
+                      }
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.toggle(ext) }) { p ->
+                          Icon(
+                              if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                              contentDescription = if (paused) "Play" else "Pause",
+                              tint = if (p) Color.Black else Color.White,
+                              modifier = Modifier.size(24.dp)
+                          )
+                      }
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.seek(ext, 3.0) }) { p -> BtnText("+3", p) }
+                      MediaBtn(Modifier.weight(1f), { MediaCtl.seek(ext, 10.0) }) { p -> BtnText("+10", p) }
                   }
               }
           }
 
-          // Tap = one jump. Hold for 2 seconds = keeps jumping every 500 ms until you let go.
           @Composable
-          private fun SeekBtn(label: String, delta: Double, ext: Int) {
-              var pressed by remember { mutableStateOf(false) }
-              Box(
-                  Modifier
-                      .size(42.dp)
-                      .clip(CircleShape)
-                      .background(if (pressed) Color.White else Color.Transparent)
-                      .pointerInput(ext) {
-                          awaitEachGesture {
-                              awaitFirstDown(requireUnconsumed = false)
-                              pressed = true
-                              var released = false
-                              val up = withTimeoutOrNull(HOLD_MS) {
-                                  val u = waitForUpOrCancellation()
-                                  released = true
-                                  u
-                              }
-                              if (up != null) {
-                                  MediaCtl.seek(ext, delta)
-                              } else if (!released) {
-                                  MediaCtl.seek(ext, delta)
-                                  while (true) {
-                                      var rel = false
-                                      withTimeoutOrNull(REPEAT_MS) {
-                                          waitForUpOrCancellation()
-                                          rel = true
-                                      }
-                                      if (rel) break
-                                      MediaCtl.seek(ext, delta)
-                                  }
-                              }
-                              pressed = false
-                          }
-                      },
-                  contentAlignment = Alignment.Center
-              ) {
-                  Text(label, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-              }
+          private fun BtnText(label: String, pressed: Boolean) {
+              Text(label, color = if (pressed) Color.Black else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
           }
 
-          // Tap = switch between 1x and 2x. Hold for 2 seconds = 2x only while your finger stays down.
+          // A plain tap button: lights up white while pressed, acts when the finger lifts.
           @Composable
-          private fun SpeedBtn(rate: Float, ext: Int) {
+          private fun MediaBtn(modifier: Modifier, onTap: () -> Unit, content: @Composable (Boolean) -> Unit) {
               var pressed by remember { mutableStateOf(false) }
+              val tap by rememberUpdatedState(onTap)
               Box(
-                  Modifier
-                      .size(42.dp)
-                      .clip(CircleShape)
+                  modifier
+                      .height(42.dp)
+                      .clip(RoundedCornerShape(21.dp))
                       .background(if (pressed) Color.White else Color.Transparent)
-                      .pointerInput(ext) {
-                          awaitEachGesture {
-                              awaitFirstDown(requireUnconsumed = false)
-                              pressed = true
-                              var released = false
-                              val up = withTimeoutOrNull(HOLD_MS) {
-                                  val u = waitForUpOrCancellation()
-                                  released = true
-                                  u
-                              }
-                              val now = MediaCtl.states[ext]?.rate ?: 1f
-                              if (up != null) {
-                                  MediaCtl.setRate(ext, if (now >= 1.5f) 1.0 else 2.0)
-                              } else if (!released) {
-                                  MediaCtl.setRate(ext, 2.0)
-                                  waitForUpOrCancellation()
-                                  MediaCtl.setRate(ext, now.toDouble())
-                              }
-                              pressed = false
-                          }
-                      },
-                  contentAlignment = Alignment.Center
-              ) {
-                  val txt = if (rate == rate.toInt().toFloat()) rate.toInt().toString() + "x" else rate.toString() + "x"
-                  Text(txt, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-              }
-          }
-
-          @Composable
-          private fun PlayBtn(paused: Boolean, ext: Int) {
-              var pressed by remember { mutableStateOf(false) }
-              Box(
-                  Modifier
-                      .size(42.dp)
-                      .clip(CircleShape)
-                      .background(if (pressed) Color.White else Color.Transparent)
-                      .pointerInput(ext) {
+                      .pointerInput(Unit) {
                           awaitEachGesture {
                               awaitFirstDown(requireUnconsumed = false)
                               pressed = true
                               val up = waitForUpOrCancellation()
-                              if (up != null) MediaCtl.toggle(ext)
+                              if (up != null) tap()
                               pressed = false
                           }
                       },
                   contentAlignment = Alignment.Center
               ) {
-                  Icon(
-                      if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                      contentDescription = if (paused) "Play" else "Pause",
-                      tint = if (pressed) Color.Black else Color.White,
-                      modifier = Modifier.size(24.dp)
-                  )
+                  content(pressed)
               }
           }
           EOF
