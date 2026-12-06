@@ -318,6 +318,12 @@ jobs:
                 "js": ["popguard.js"],
                 "run_at": "document_start",
                 "all_frames": true
+              },
+              {
+                "matches": ["<all_urls>"],
+                "js": ["media.js"],
+                "run_at": "document_start",
+                "all_frames": true
               }
             ],
             "permissions": ["nativeMessaging", "geckoViewAddons", "tabs", "webRequest", "webRequestBlocking", "<all_urls>"]
@@ -1304,6 +1310,10 @@ jobs:
           function onPortMsg(m) {
             if (m && m.type === "capcmd") { if (typeof capCmd === "function") capCmd(m); return; }
             if (m && m.type === "popcfg") { if (typeof popCfg === "function") popCfg(m); return; }
+            if (m && m.type === "media") {
+              if (typeof m.tabId === "number" && m.tabId >= 0) browser.tabs.sendMessage(m.tabId, m).catch(function () {});
+              return;
+            }
             if (m && m.type === "saver") { blockImg = !!m.img; if (typeof m.go === "boolean") grabOnly = m.go; return; }
             if (!m || m.type !== "pick") return;
             var tid = m.tabId;
@@ -1335,6 +1345,13 @@ jobs:
               nlog("hide inject failed: " + e);
             });
           }
+
+          browser.runtime.onMessage.addListener(function (msg, sender) {
+            if (!msg || msg.type !== "mstate" || !sender || !sender.tab) return;
+            if (nport) {
+              try { nport.postMessage({ type: "mstate", tabId: sender.tab.id, paused: !!msg.paused, rate: msg.rate || 1 }); } catch (e) {}
+            }
+          });
 
           connectPort();
 
@@ -1548,6 +1565,80 @@ jobs:
             try {
               browser.runtime.sendMessage({ type: "pophello" }).catch(function () {});
             } catch (e) {}
+          })();
+          EOF
+
+          cat > app/src/main/assets/ext/media.js <<'EOF'
+          (function () {
+            if (window.__greyMedia) return;
+            window.__greyMedia = true;
+
+            function area(v) {
+              var r = v.getBoundingClientRect();
+              var w = Math.max(0, Math.min(r.right, window.innerWidth) - Math.max(r.left, 0));
+              var h = Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0));
+              return w * h;
+            }
+
+            // The video the person is most likely watching in this frame: playing first, then the biggest.
+            function best() {
+              var vs = document.querySelectorAll("video");
+              var pick = null;
+              var score = -1;
+              for (var i = 0; i < vs.length; i++) {
+                var v = vs[i];
+                if (!(v.readyState > 0 || v.currentSrc || v.src)) continue;
+                var s = area(v);
+                if (!v.paused) s += 1e9;
+                var d = v.duration;
+                if (isFinite(d) && d > 0 && d < 8) s -= 1e6;
+                if (s > score) { score = s; pick = v; }
+              }
+              return pick;
+            }
+
+            // Ignore tiny hidden players (ads, previews) unless they are playing.
+            function usable(v) {
+              return !!v && (!v.paused || area(v) > 15000);
+            }
+
+            function report(v) {
+              try {
+                browser.runtime.sendMessage({ type: "mstate", paused: !!v.paused, rate: v.playbackRate || 1 }).catch(function () {});
+              } catch (e) {}
+            }
+
+            browser.runtime.onMessage.addListener(function (m) {
+              if (!m || m.type !== "media") return;
+              var v = best();
+              if (!usable(v)) return;
+              try {
+                if (m.op === "seek") {
+                  var t = v.currentTime + (m.v || 0);
+                  var end = t;
+                  if (isFinite(v.duration)) end = v.duration;
+                  else if (v.seekable && v.seekable.length) end = v.seekable.end(v.seekable.length - 1);
+                  v.currentTime = Math.max(0, Math.min(t, end));
+                } else if (m.op === "toggle") {
+                  if (v.paused) {
+                    var p = v.play();
+                    if (p && p.catch) p.catch(function () {});
+                  } else {
+                    v.pause();
+                  }
+                } else if (m.op === "rate") {
+                  v.playbackRate = m.v > 0 ? m.v : 1;
+                }
+                report(v);
+              } catch (e) {}
+            });
+
+            ["play", "pause", "ratechange", "loadedmetadata"].forEach(function (ev) {
+              document.addEventListener(ev, function (e) {
+                var v = e.target;
+                if (v && v.tagName === "VIDEO" && v === best()) report(v);
+              }, true);
+            });
           })();
           EOF
 
@@ -2596,7 +2687,6 @@ jobs:
               var enabled = true
               @Volatile
               var grabOnly = false
-              var forceRes by mutableStateOf(false)
               var tabs: TabManager? = null
               private val pending = HashMap<Int, MutableList<VideoItem>>()
               private val pendingSeen = HashMap<Int, HashSet<String>>()
@@ -2606,7 +2696,6 @@ jobs:
                   val sp = ctx.applicationContext.getSharedPreferences("browser", Context.MODE_PRIVATE)
                   enabled = sp.getBoolean("grabber", true)
                   grabOnly = sp.getBoolean("grabonly", false)
-                  forceRes = sp.getBoolean("forceres", false)
               }
 
               fun setGrabber(v: Boolean) {
@@ -2614,13 +2703,6 @@ jobs:
                   Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE)
                       .edit().putBoolean("grabber", v).apply()
                   Saver.push()
-              }
-
-              // Force get resolution: reads a little of each link without a resolution (uses data).
-              fun saveForceRes(v: Boolean) {
-                  forceRes = v
-                  Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE)
-                      .edit().putBoolean("forceres", v).apply()
               }
 
               // Grab only: video and audio requests are cancelled, the links are still collected.
@@ -4618,7 +4700,6 @@ jobs:
           cat > app/src/main/java/com/grey/gecko/ResProbe.kt <<'EOF'
           package com.grey.gecko
 
-          import android.media.MediaDataSource
           import android.media.MediaExtractor
           import android.media.MediaFormat
           import android.os.Handler
@@ -4626,20 +4707,15 @@ jobs:
           import android.util.Log
           import java.io.ByteArrayOutputStream
           import java.io.File
-          import java.io.IOException
           import java.util.concurrent.Callable
           import java.util.concurrent.Executors
           import java.util.concurrent.TimeUnit
           import java.util.concurrent.TimeoutException
 
           // Finds the resolution of grabbed videos that came without one.
-          // Always (cheap): clues in the text, playlist text, the container header with a small data cap.
-          // Only with "Force get resolution": downloads a piece of the video (first HLS segment, first MBs of a file).
+          // Order: clues in the text, the container header (direct files), the first piece of an HLS stream.
           object ResProbe {
-              private val lock = Any()
-              private val ok = HashMap<String, String>()
-              private val triedCheap = HashSet<String>()
-              private val triedForce = HashSet<String>()
+              private val cache = HashMap<String, String>()
               private val pool = Executors.newFixedThreadPool(2)
               private val worker = Executors.newCachedThreadPool()
               private val main = Handler(Looper.getMainLooper())
@@ -4656,26 +4732,11 @@ jobs:
               }
 
               fun request(v: VideoItem) {
-                  if (!needs(v)) return
+                  if (v.resState != 0 || !needs(v)) return
                   val key = v.url + "|" + v.rep
-                  val force = Videos.forceRes
-                  if (v.resState == 1) return
-                  if (v.resState == 2 && (v.res.isNotEmpty() || !force || synchronized(lock) { triedForce.contains(key) })) return
-                  val hit = synchronized(lock) { ok[key] }
+                  val hit = synchronized(cache) { cache[key] }
                   if (hit != null) {
                       v.res = hit
-                      v.resState = 2
-                      return
-                  }
-                  val clue = fromText(v.url + " " + v.label + " " + v.rep)
-                  if (clue.isNotEmpty()) {
-                      v.res = clue
-                      v.resState = 2
-                      synchronized(lock) { ok[key] = clue }
-                      return
-                  }
-                  val skip = synchronized(lock) { if (force) triedForce.contains(key) else triedCheap.contains(key) }
-                  if (skip) {
                       v.resState = 2
                       return
                   }
@@ -4683,9 +4744,9 @@ jobs:
                   pool.execute {
                       var r = ""
                       try {
-                          val f = worker.submit(Callable<String> { probe(v, force) })
+                          val f = worker.submit(Callable<String> { probe(v) })
                           r = try {
-                              f.get(if (force) 45L else 20L, TimeUnit.SECONDS)
+                              f.get(25, TimeUnit.SECONDS)
                           } catch (e: TimeoutException) {
                               f.cancel(true)
                               ""
@@ -4693,11 +4754,7 @@ jobs:
                       } catch (e: Throwable) {
                           Log.d("GreyScript", "resolution probe failed: " + v.url + " " + e)
                       }
-                      synchronized(lock) {
-                          if (r.isNotEmpty()) ok[key] = r
-                          triedCheap.add(key)
-                          if (force) triedForce.add(key)
-                      }
+                      synchronized(cache) { cache[key] = r }
                       main.post {
                           v.res = r
                           v.resState = 2
@@ -4707,8 +4764,10 @@ jobs:
 
               private fun fmt(w: Int, h: Int): String = w.toString() + "x" + h + " · " + minOf(w, h) + "p"
 
-              private fun probe(v: VideoItem, force: Boolean): String {
-                  return if (v.kind == "HLS") probeHls(v, force) else probeFile(v, force)
+              private fun probe(v: VideoItem): String {
+                  val clue = fromText(v.url + " " + v.label + " " + v.rep)
+                  if (clue.isNotEmpty()) return clue
+                  return if (v.kind == "HLS") probeHls(v) else probeFile(v)
               }
 
               private fun fromText(s0: String): String {
@@ -4737,46 +4796,17 @@ jobs:
                   return ""
               }
 
-              // Direct file: cheap = header read with a 512 KB cap; forced = up to 6 MB.
-              private fun probeFile(v: VideoItem, force: Boolean): String {
-                  var r = readSource(v, 524288L)
-                  if (r.isEmpty() && force) r = readSource(v, 6291456L)
-                  return r
-              }
-
-              private fun readSource(v: VideoItem, cap: Long): String {
+              private fun probeFile(v: VideoItem): String {
                   val ex = MediaExtractor()
                   try {
-                      ex.setDataSource(CappedSource(v.url, v.headers, cap))
+                      ex.setDataSource(v.url, v.headers)
                       return fromExtractor(ex)
-                  } catch (e: Exception) {
-                      return ""
                   } finally {
                       try { ex.release() } catch (e: Exception) { }
                   }
               }
 
-              private fun fromBytes(bytes: ByteArray): String {
-                  if (bytes.isEmpty()) return ""
-                  val tmp = File(Gecko.appCtx.cacheDir, "res_" + System.nanoTime() + ".bin")
-                  try {
-                      tmp.writeBytes(bytes)
-                      val ex = MediaExtractor()
-                      try {
-                          ex.setDataSource(tmp.absolutePath)
-                          return fromExtractor(ex)
-                      } catch (e: Exception) {
-                          return ""
-                      } finally {
-                          try { ex.release() } catch (e: Exception) { }
-                      }
-                  } finally {
-                      tmp.delete()
-                  }
-              }
-
-              // HLS: cheap = playlist text and the small init piece; forced = also the first segment (up to 2 MB).
-              private fun probeHls(v: VideoItem, force: Boolean): String {
+              private fun probeHls(v: VideoItem): String {
                   val text = fetchText(v.url, v.headers)
                   val lines = text.lines().map { it.trim() }
                   if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
@@ -4807,19 +4837,22 @@ jobs:
                       }
                   }
                   val seg = lines.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return ""
-                  var initBytes = ByteArray(0)
-                  if (init.isNotBlank()) {
-                      initBytes = try { head(resolveUrl(v.url, init), v.headers, 262144) } catch (e: Exception) { ByteArray(0) }
-                      if (initBytes.isNotEmpty()) {
-                          val r = fromBytes(initBytes)
-                          if (r.isNotEmpty()) return r
+                  val tmp = File(Gecko.appCtx.cacheDir, "res_" + System.nanoTime() + ".bin")
+                  try {
+                      val out = ByteArrayOutputStream()
+                      if (init.isNotBlank()) out.write(head(resolveUrl(v.url, init), v.headers, 1048576))
+                      out.write(head(resolveUrl(v.url, seg), v.headers, 2097152))
+                      tmp.writeBytes(out.toByteArray())
+                      val ex = MediaExtractor()
+                      try {
+                          ex.setDataSource(tmp.absolutePath)
+                          return fromExtractor(ex)
+                      } finally {
+                          try { ex.release() } catch (e: Exception) { }
                       }
+                  } finally {
+                      tmp.delete()
                   }
-                  if (!force) return ""
-                  val out = ByteArrayOutputStream()
-                  if (initBytes.isNotEmpty()) out.write(initBytes)
-                  out.write(head(resolveUrl(v.url, seg), v.headers, 2097152))
-                  return fromBytes(out.toByteArray())
               }
 
               // First bytes of a URL (a range request; servers that ignore the range are cut off at max).
@@ -4852,90 +4885,280 @@ jobs:
                   }
               }
           }
+          EOF
 
-          // Reads a remote file in 64 KB range blocks and stops once the data cap is used up.
-          class CappedSource(private val url: String, private val h: Map<String, String>, private val cap: Long) : MediaDataSource() {
-              private var used = 0L
-              private var total = -2L
-              private val blocks = HashMap<Long, ByteArray>()
-              private val bs = 65536L
+          cat > app/src/main/java/com/grey/gecko/MediaCtl.kt <<'EOF'
+          package com.grey.gecko
 
-              private fun open(range: String): java.net.HttpURLConnection {
-                  val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                  c.connectTimeout = 12000
-                  c.readTimeout = 15000
-                  c.instanceFollowRedirects = true
-                  c.setRequestProperty("User-Agent", h["User-Agent"] ?: DEFAULT_UA)
-                  for (k in listOf("Referer", "Cookie", "Origin")) {
-                      val x = h[k]
-                      if (!x.isNullOrBlank()) c.setRequestProperty(k, x)
-                  }
-                  c.setRequestProperty("Range", range)
-                  return c
+          import android.content.Context
+          import androidx.compose.foundation.background
+          import androidx.compose.foundation.border
+          import androidx.compose.foundation.gestures.awaitEachGesture
+          import androidx.compose.foundation.gestures.awaitFirstDown
+          import androidx.compose.foundation.gestures.waitForUpOrCancellation
+          import androidx.compose.foundation.layout.Box
+          import androidx.compose.foundation.layout.Row
+          import androidx.compose.foundation.layout.padding
+          import androidx.compose.foundation.layout.size
+          import androidx.compose.foundation.shape.CircleShape
+          import androidx.compose.foundation.shape.RoundedCornerShape
+          import androidx.compose.material.icons.Icons
+          import androidx.compose.material.icons.filled.ChevronLeft
+          import androidx.compose.material.icons.filled.Pause
+          import androidx.compose.material.icons.filled.PlayArrow
+          import androidx.compose.material3.Icon
+          import androidx.compose.material3.Text
+          import androidx.compose.runtime.Composable
+          import androidx.compose.runtime.LaunchedEffect
+          import androidx.compose.runtime.getValue
+          import androidx.compose.runtime.mutableStateMapOf
+          import androidx.compose.runtime.mutableStateOf
+          import androidx.compose.runtime.remember
+          import androidx.compose.runtime.setValue
+          import androidx.compose.ui.Alignment
+          import androidx.compose.ui.Modifier
+          import androidx.compose.ui.draw.clip
+          import androidx.compose.ui.graphics.Color
+          import androidx.compose.ui.input.pointer.pointerInput
+          import androidx.compose.ui.layout.LayoutCoordinates
+          import androidx.compose.ui.layout.onGloballyPositioned
+          import androidx.compose.ui.platform.LocalConfiguration
+          import androidx.compose.ui.platform.LocalDensity
+          import androidx.compose.ui.text.font.FontWeight
+          import androidx.compose.ui.unit.dp
+          import androidx.compose.ui.unit.sp
+          import org.json.JSONObject
+
+          // Media control: a small floating bar that controls the video playing in the page.
+          object MediaCtl {
+              class St(val paused: Boolean, val rate: Float)
+
+              val states = mutableStateMapOf<Int, St>()
+              var yBottomDp by mutableStateOf(160f)
+              var open by mutableStateOf(false)
+              private var loaded = false
+
+              fun load() {
+                  if (loaded) return
+                  loaded = true
+                  yBottomDp = Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE).getFloat("mc_y", 160f)
               }
 
-              override fun getSize(): Long {
-                  if (total != -2L) return total
-                  total = -1L
-                  val c = open("bytes=0-0")
-                  try {
-                      val code = c.responseCode
-                      if (code == 206) {
-                          val cr = c.getHeaderField("Content-Range") ?: ""
-                          total = cr.substringAfter('/', "").trim().toLongOrNull() ?: -1L
-                      } else if (code == 200) {
-                          total = c.contentLengthLong
-                      }
-                  } finally {
-                      c.disconnect()
-                  }
-                  return total
+              fun saveY() {
+                  Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE).edit().putFloat("mc_y", yBottomDp).apply()
               }
 
-              private fun load(b: Long): ByteArray {
-                  val c = open("bytes=" + (b * bs) + "-" + (b * bs + bs - 1))
+              private fun send(ext: Int, op: String, v: Double) {
+                  val p = HideTool.port ?: return
+                  if (ext < 0) return
                   try {
-                      val code = c.responseCode
-                      if (code != 206 && !(code == 200 && b == 0L)) throw IOException("HTTP " + code)
-                      val out = ByteArrayOutputStream()
-                      val buf = ByteArray(16384)
-                      c.inputStream.use { ins ->
-                          while (out.size() < bs) {
-                              val want = minOf(buf.size.toLong(), bs - out.size()).toInt()
-                              val n = ins.read(buf, 0, want)
-                              if (n < 0) break
-                              out.write(buf, 0, n)
+                      val o = JSONObject()
+                      o.put("type", "media")
+                      o.put("tabId", ext)
+                      o.put("op", op)
+                      o.put("v", v)
+                      p.postMessage(o)
+                  } catch (e: Exception) {
+                  }
+              }
+
+              fun seek(ext: Int, d: Double) = send(ext, "seek", d)
+
+              fun toggle(ext: Int) {
+                  send(ext, "toggle", 0.0)
+                  val s = states[ext]
+                  states[ext] = St(!(s?.paused ?: false), s?.rate ?: 1f)
+              }
+
+              fun setRate(ext: Int, r: Double) {
+                  send(ext, "rate", r)
+                  val s = states[ext]
+                  states[ext] = St(s?.paused ?: false, r.toFloat())
+              }
+
+              fun onState(tabId: Int, paused: Boolean, rate: Double) {
+                  if (tabId < 0) return
+                  states[tabId] = St(paused, rate.toFloat())
+              }
+          }
+
+          private const val HOLD_MS = 2000L
+          private const val REPEAT_MS = 500L
+
+          @Composable
+          fun MediaControls(tab: BrowserTab, modifier: Modifier = Modifier) {
+              LaunchedEffect(Unit) { MediaCtl.load() }
+              val ext = tab.extId
+              val st = MediaCtl.states[ext]
+              val paused = st?.paused ?: false
+              val rate = st?.rate ?: 1f
+              val maxH = LocalConfiguration.current.screenHeightDp
+              val dens = LocalDensity.current.density
+              val shape = RoundedCornerShape(26.dp)
+              var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+              Row(
+                  modifier
+                      .padding(start = 6.dp, bottom = MediaCtl.yBottomDp.dp)
+                      .clip(shape)
+                      .background(Color(0xF01E1E1E))
+                      .border(0.5.dp, Color(0xFF555555), shape)
+                      .padding(3.dp),
+                  verticalAlignment = Alignment.CenterVertically
+              ) {
+                  // Handle: tap opens or closes the bar, drag moves it up or down (the position is remembered).
+                  Box(
+                      Modifier
+                          .size(42.dp)
+                          .clip(CircleShape)
+                          .onGloballyPositioned { coords = it }
+                          .pointerInput(maxH) {
+                              awaitEachGesture {
+                                  val down = awaitFirstDown(requireUnconsumed = false)
+                                  val startY = coords?.localToRoot(down.position)?.y ?: down.position.y
+                                  var lastY = startY
+                                  var moved = false
+                                  val slop = viewConfiguration.touchSlop
+                                  while (true) {
+                                      val ev = awaitPointerEvent()
+                                      val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                      if (!ch.pressed) {
+                                          if (moved) MediaCtl.saveY() else MediaCtl.open = !MediaCtl.open
+                                          break
+                                      }
+                                      val y = coords?.localToRoot(ch.position)?.y ?: ch.position.y
+                                      if (!moved && kotlin.math.abs(y - startY) > slop) moved = true
+                                      if (moved) {
+                                          MediaCtl.yBottomDp = (MediaCtl.yBottomDp - (y - lastY) / dens).coerceIn(56f, (maxH - 180).toFloat())
+                                          ch.consume()
+                                      }
+                                      lastY = y
+                                  }
+                              }
+                          },
+                      contentAlignment = Alignment.Center
+                  ) {
+                      Icon(
+                          if (MediaCtl.open) Icons.Filled.ChevronLeft else Icons.Filled.PlayArrow,
+                          contentDescription = "Media controls",
+                          tint = Color.White,
+                          modifier = Modifier.size(26.dp)
+                      )
+                  }
+                  if (MediaCtl.open) {
+                      SeekBtn("-10", -10.0, ext)
+                      SeekBtn("-3", -3.0, ext)
+                      SpeedBtn(rate, ext)
+                      PlayBtn(paused, ext)
+                      SeekBtn("+3", 3.0, ext)
+                      SeekBtn("+10", 10.0, ext)
+                  }
+              }
+          }
+
+          // Tap = one jump. Hold for 2 seconds = keeps jumping every 500 ms until you let go.
+          @Composable
+          private fun SeekBtn(label: String, delta: Double, ext: Int) {
+              var pressed by remember { mutableStateOf(false) }
+              Box(
+                  Modifier
+                      .size(42.dp)
+                      .clip(CircleShape)
+                      .background(if (pressed) Color.White else Color.Transparent)
+                      .pointerInput(ext) {
+                          awaitEachGesture {
+                              awaitFirstDown(requireUnconsumed = false)
+                              pressed = true
+                              var released = false
+                              val up = withTimeoutOrNull(HOLD_MS) {
+                                  val u = waitForUpOrCancellation()
+                                  released = true
+                                  u
+                              }
+                              if (up != null) {
+                                  MediaCtl.seek(ext, delta)
+                              } else if (!released) {
+                                  MediaCtl.seek(ext, delta)
+                                  while (true) {
+                                      var rel = false
+                                      withTimeoutOrNull(REPEAT_MS) {
+                                          waitForUpOrCancellation()
+                                          rel = true
+                                      }
+                                      if (rel) break
+                                      MediaCtl.seek(ext, delta)
+                                  }
+                              }
+                              pressed = false
                           }
-                      }
-                      used += out.size()
-                      if (used > cap) throw IOException("data cap")
-                      return out.toByteArray()
-                  } finally {
-                      c.disconnect()
-                  }
+                      },
+                  contentAlignment = Alignment.Center
+              ) {
+                  Text(label, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
               }
+          }
 
-              override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-                  var pos = position
-                  var done = 0
-                  val tot = getSize()
-                  while (done < size) {
-                      if (tot >= 0L && pos >= tot) break
-                      val b = pos / bs
-                      val blk: ByteArray = blocks[b] ?: load(b).also { blocks[b] = it }
-                      val inOff = (pos - b * bs).toInt()
-                      if (inOff >= blk.size) break
-                      val n = minOf(size - done, blk.size - inOff)
-                      System.arraycopy(blk, inOff, buffer, offset + done, n)
-                      done += n
-                      pos += n
-                      if (blk.size < bs && inOff + n >= blk.size) break
-                  }
-                  return if (done == 0) -1 else done
+          // Tap = switch between 1x and 2x. Hold for 2 seconds = 2x only while your finger stays down.
+          @Composable
+          private fun SpeedBtn(rate: Float, ext: Int) {
+              var pressed by remember { mutableStateOf(false) }
+              Box(
+                  Modifier
+                      .size(42.dp)
+                      .clip(CircleShape)
+                      .background(if (pressed) Color.White else Color.Transparent)
+                      .pointerInput(ext) {
+                          awaitEachGesture {
+                              awaitFirstDown(requireUnconsumed = false)
+                              pressed = true
+                              var released = false
+                              val up = withTimeoutOrNull(HOLD_MS) {
+                                  val u = waitForUpOrCancellation()
+                                  released = true
+                                  u
+                              }
+                              val now = MediaCtl.states[ext]?.rate ?: 1f
+                              if (up != null) {
+                                  MediaCtl.setRate(ext, if (now >= 1.5f) 1.0 else 2.0)
+                              } else if (!released) {
+                                  MediaCtl.setRate(ext, 2.0)
+                                  waitForUpOrCancellation()
+                                  MediaCtl.setRate(ext, now.toDouble())
+                              }
+                              pressed = false
+                          }
+                      },
+                  contentAlignment = Alignment.Center
+              ) {
+                  val txt = if (rate == rate.toInt().toFloat()) rate.toInt().toString() + "x" else rate.toString() + "x"
+                  Text(txt, color = if (pressed) Color.Black else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
               }
+          }
 
-              override fun close() {
-                  blocks.clear()
+          @Composable
+          private fun PlayBtn(paused: Boolean, ext: Int) {
+              var pressed by remember { mutableStateOf(false) }
+              Box(
+                  Modifier
+                      .size(42.dp)
+                      .clip(CircleShape)
+                      .background(if (pressed) Color.White else Color.Transparent)
+                      .pointerInput(ext) {
+                          awaitEachGesture {
+                              awaitFirstDown(requireUnconsumed = false)
+                              pressed = true
+                              val up = waitForUpOrCancellation()
+                              if (up != null) MediaCtl.toggle(ext)
+                              pressed = false
+                          }
+                      },
+                  contentAlignment = Alignment.Center
+              ) {
+                  Icon(
+                      if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                      contentDescription = if (paused) "Play" else "Pause",
+                      tint = if (pressed) Color.Black else Color.White,
+                      modifier = Modifier.size(24.dp)
+                  )
               }
           }
           EOF
@@ -8783,7 +9006,15 @@ jobs:
                       HideTool.port = port
                       PopBlock.pushConfig()
                       port.setDelegate(object : WebExtension.PortDelegate {
-                          override fun onPortMessage(message: Any, port: WebExtension.Port) {}
+                          override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                              try {
+                                  val o = message as? JSONObject ?: return
+                                  if (o.optString("type") == "mstate") {
+                                      MediaCtl.onState(o.optInt("tabId", -1), o.optBoolean("paused"), o.optDouble("rate", 1.0))
+                                  }
+                              } catch (e: Exception) {
+                              }
+                          }
 
                           override fun onDisconnect(port: WebExtension.Port) {
                               if (HideTool.port === port) HideTool.port = null
@@ -9537,7 +9768,6 @@ jobs:
               var text by remember { mutableStateOf(TextFieldValue("")) }
               var grabberOn by remember { mutableStateOf(Videos.enabled) }
               var grabOnly by remember { mutableStateOf(Videos.grabOnly) }
-              var forceRes by remember { mutableStateOf(Videos.forceRes) }
               var blockImg by remember { mutableStateOf(Saver.images()) }
               var blockPlay by remember { mutableStateOf(Saver.autoplay()) }
               var blockAudio by remember { mutableStateOf(Saver.mute()) }
@@ -9733,32 +9963,6 @@ jobs:
                                           grabOnly = !grabOnly
                                           Videos.applyGrabOnly(grabOnly)
                                           toast(ctx, "Reload the page")
-                                      }
-                                  )
-
-                                  DropdownMenuItem(
-                                      enabled = grabberOn,
-                                      leadingIcon = { Icon(Icons.Filled.HighQuality, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp)) },
-                                      text = {
-                                          Column {
-                                              Text("Force get resolution", color = if (grabberOn) Color.White else Color(0xFF777777))
-                                              Text("Downloads a bit of the video. Uses data", color = if (grabberOn) Soft else Color(0xFF666666), fontSize = 11.sp)
-                                          }
-                                      },
-                                      trailingIcon = {
-                                          Switch(
-                                              checked = forceRes,
-                                              enabled = grabberOn,
-                                              onCheckedChange = { v ->
-                                                  forceRes = v
-                                                  Videos.saveForceRes(v)
-                                              },
-                                              colors = switchColors()
-                                          )
-                                      },
-                                      onClick = {
-                                          forceRes = !forceRes
-                                          Videos.saveForceRes(forceRes)
                                       }
                                   )
 
@@ -10042,6 +10246,12 @@ jobs:
                           modifier = Modifier.align(Alignment.CenterEnd)
                       )
                   }
+                  val mcTab = cur
+                  if (mcTab != null && !tabs.home && !tabs.fullscreen && grabberOn && vids != null &&
+                      vids.any { it.kind != "AUDIO" && !it.label.startsWith("Audio") }
+                  ) {
+                      MediaControls(mcTab, Modifier.align(Alignment.BottomStart))
+                  }
                   PopNotice(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp)) { n ->
                       PopBlock.allowOnce(n)
                       if (n.kind == "redirect") {
@@ -10267,7 +10477,7 @@ jobs:
               onPreview: (VideoItem) -> Unit
           ) {
               val isVideo = v.kind != "AUDIO" && !v.label.startsWith("Audio")
-              LaunchedEffect(v, Videos.forceRes) { if (isVideo) ResProbe.request(v) }
+              LaunchedEffect(v) { if (isVideo) ResProbe.request(v) }
               Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                   Text(v.label, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                   val resInfo = if (v.resState == 1) "checking resolution…" else v.res
