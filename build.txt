@@ -5103,6 +5103,41 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/java/com/grey/gecko/Crash.kt <<'EOF'
+          package com.grey.gecko
+
+          import android.content.Context
+
+          // Saves the stack trace of an app crash to a file; the Logcat screen shows it at the bottom.
+          object CrashLog {
+              fun install(ctx: Context) {
+                  val prev = Thread.getDefaultUncaughtExceptionHandler()
+                  Thread.setDefaultUncaughtExceptionHandler { th, e ->
+                      try {
+                          val sw = java.io.StringWriter()
+                          e.printStackTrace(java.io.PrintWriter(sw))
+                          val txt = "Crash at " + java.util.Date() + " on thread " + th.name + "\n" + sw.toString()
+                          java.io.File(ctx.filesDir, "crash.txt").writeText(txt)
+                      } catch (x: Throwable) {
+                      }
+                      if (prev != null) prev.uncaughtException(th, e)
+                  }
+              }
+
+              fun text(): String = try {
+                  val f = java.io.File(Gecko.appCtx.filesDir, "crash.txt")
+                  if (!f.exists()) {
+                      ""
+                  } else {
+                      "\nGreyScript ---- last crash ----\n" +
+                          f.readLines().take(120).joinToString("\n") { "GreyScript CRASH | " + it } + "\n"
+                  }
+              } catch (e: Exception) {
+                  ""
+              }
+          }
+          EOF
+
           cat > app/src/main/java/com/grey/gecko/Perms.kt <<'EOF'
           package com.grey.gecko
 
@@ -9708,6 +9743,7 @@ jobs:
                   super.onCreate(savedInstanceState)
                   enableEdgeToEdge()
                   Gecko.appCtx = applicationContext
+                  CrashLog.install(applicationContext)
                   SitePerms.askAndroid = { perms, cb ->
                       permDone = cb
                       try {
@@ -9819,7 +9855,7 @@ jobs:
 
           fun readLogcat(): String = try {
               val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "time", "-t", "2000"))
-              p.inputStream.bufferedReader().readText()
+              p.inputStream.bufferedReader().readText() + CrashLog.text()
           } catch (e: Exception) {
               "logcat error: " + e
           }
