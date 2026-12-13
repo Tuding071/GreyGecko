@@ -4949,7 +4949,13 @@ jobs:
               fun load() {
                   if (loaded) return
                   loaded = true
-                  yBottomDp = Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE).getFloat("mc_y", 160f)
+                  // The backup restore can turn a whole-number float into an Int, so read it as any number.
+                  val raw = try {
+                      Gecko.appCtx.getSharedPreferences("browser", Context.MODE_PRIVATE).all["mc_y"]
+                  } catch (e: Exception) {
+                      null
+                  }
+                  yBottomDp = (raw as? Number)?.toFloat() ?: 160f
               }
 
               fun saveY() {
