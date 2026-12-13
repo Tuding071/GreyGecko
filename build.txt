@@ -303,7 +303,7 @@ jobs:
           {
             "manifest_version": 2,
             "name": "GreyScripts",
-            "version": "4.2",
+            "version": "4.3",
             "browser_specific_settings": { "gecko": { "id": "scripts@grey.gecko" } },
             "background": { "scripts": ["background.js", "capbg.js", "popbg.js"] },
             "content_scripts": [
@@ -994,7 +994,7 @@ jobs:
 
           function onHeaders(d) {
             if (d.tabId < 0) return;
-            if (!grabberOn) { refreshCfg(); return; }
+            if (!grabberOn) { sentUrls = {}; refreshCfg(); return; }
             var ct = "";
             var len = -1;
             var hs = d.responseHeaders || [];
@@ -1010,6 +1010,7 @@ jobs:
                 if (m) len = parseInt(m[1], 10);
               }
             }
+            if (d.type === "main_frame") delete sentUrls[d.tabId];
             var kind = classify(d.url, ct, d.type);
             var cut = false;
             if (grabOnly && d.type !== "main_frame") {
@@ -1022,10 +1023,12 @@ jobs:
               if (SEG_NAME.test(d.url)) return cut ? { cancel: true } : undefined;
               var minLen = kind === "audio" ? 102400 : 204800;
               if (len >= 0 && len < minLen) {
-                nlog("grabber small " + len + " " + d.url);
+                if (firstTime(d.tabId, "s|" + d.url)) nlog("grabber small " + len + " " + d.url);
                 return cut ? { cancel: true } : undefined;
               }
             }
+            // A playing video asks for the same link again and again (range requests); tell the app once per page.
+            if (!firstTime(d.tabId, d.url)) return cut ? { cancel: true } : undefined;
             nlog("grabber " + kind + " " + d.url);
             native({
               type: "video",
@@ -1044,6 +1047,22 @@ jobs:
           function cleanup(d) {
             delete reqHdr[d.requestId];
           }
+
+          var sentUrls = {};
+          function firstTime(tabId, key) {
+            var m = sentUrls[tabId];
+            if (!m || m.n > 500) {
+              m = { n: 0 };
+              sentUrls[tabId] = m;
+            }
+            if (m[key]) return false;
+            m[key] = 1;
+            m.n++;
+            return true;
+          }
+          try {
+            browser.tabs.onRemoved.addListener(function (id) { delete sentUrls[id]; });
+          } catch (e) {}
 
           try {
             var WR = { urls: ["<all_urls>"], types: ["main_frame", "sub_frame", "media", "xmlhttprequest", "other", "object"] };
